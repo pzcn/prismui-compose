@@ -209,16 +209,14 @@ fun ScrollToEndBox(
     val enabled by rememberUpdatedState(enable)
     LaunchedEffect(enable) { if (enable && !state.isAtEnd()) { withFrameNanos { }; state.scrollTo(state.maxValue) } }
     LaunchedEffect(state) {
-        var last = state.value
         var dragging = false
         snapshotFlow { state.isScrollInProgress }.collect { scrolling ->
-            if (scrolling) { dragging = true; last = state.value; return@collect }
+            if (scrolling) { dragging = true; return@collect }
             if (!dragging) return@collect
             dragging = false
             val atEnd = state.isAtEnd()
             if (enabled && !atEnd) cancel?.invoke() else if (!enabled && atEnd) resume?.invoke()
         }
-        @Suppress("UNUSED_VALUE") last = 0
     }
     androidx.compose.foundation.layout.Box(
         Modifier.pointerInput(Unit) {
@@ -274,12 +272,30 @@ private suspend fun LazyListState.scrollBy(delta: Float) { scroll { scrollBy(del
 
 // --- route_motion_hold.dart ---
 
-/** Whether a route transition or a drag moves this page or covers it. */
+private fun isAnyCarryingRouteMoving(routes: List<com.prismui.navigation.Route<*>>): Boolean =
+    routes.any { route ->
+        route.animation.status.isAnimating ||
+            route.secondaryAnimation.status.isAnimating ||
+            route.coveredByMovingSheet ||
+            route.navigator.userGestureInProgress ||
+            (route as? com.prismui.navigation.DragBackRoute<*>)?.isDragBackActive == true
+    }
+
+private fun isAnyCarryingRouteUnderway(routes: List<com.prismui.navigation.Route<*>>): Boolean =
+    routes.any { route ->
+        (route.animation.status.isAnimating && route.animation.value > 0.0) ||
+            (route.secondaryAnimation.status.isAnimating && route.secondaryAnimation.value > 0.0) ||
+            route.coveredByMovingSheet ||
+            route.navigator.userGestureInProgress ||
+            (route as? com.prismui.navigation.DragBackRoute<*>)?.isDragBackActive == true
+    }
+
+/** Whether a route transition, a sheet or a drag moves this page or covers it. */
 val isRouteMoving: Boolean
     @Composable get() {
-        val route = LocalRoute.current ?: return false
-        return route.animation.status.isAnimating || route.secondaryAnimation.status.isAnimating ||
-            (route as? com.prismui.navigation.DragBackRoute<*>)?.isDragBackActive == true
+        val carrying = com.prismui.navigation.LocalCarryingRoutes.current
+        val routes = if (carrying.isNotEmpty()) carrying else listOfNotNull(LocalRoute.current)
+        return isAnyCarryingRouteMoving(routes)
     }
 
 /** Runs [onSettled] once the route that brought the page in has settled. */
@@ -422,13 +438,11 @@ class RouteMotionHold internal constructor() {
 
 @Composable
 fun rememberRouteMotionHold(): RouteMotionHold {
-    val route = LocalRoute.current
-    val hold = remember(route) { RouteMotionHold() }
-    hold.moving = {
-        route != null && (route.animation.status.isAnimating || route.secondaryAnimation.status.isAnimating ||
-            (route as? com.prismui.navigation.DragBackRoute<*>)?.isDragBackActive == true)
-    }
-    hold.underway = { route != null && route.animation.status.isAnimating && route.animation.value > 0.0 }
+    val carrying = com.prismui.navigation.LocalCarryingRoutes.current
+    val routes = if (carrying.isNotEmpty()) carrying else listOfNotNull(LocalRoute.current)
+    val hold = remember(routes) { RouteMotionHold() }
+    hold.moving = { isAnyCarryingRouteMoving(routes) }
+    hold.underway = { isAnyCarryingRouteUnderway(routes) }
     LaunchedEffect(hold) {
         snapshotFlow { hold.moving() }.collect { moving -> if (!moving) hold.release() }
     }

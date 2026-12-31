@@ -161,11 +161,18 @@ fun AnimatedEntries(children: List<Entry>, modifier: Modifier = Modifier, groupe
     val byKey = children.associateBy { it.key }
     val shown = entries.value.map { byKey[it.key] ?: it }
     if (grouped) transitions.place(shown.map { it.key })
+    val lead = LocalLeadSection.current ?: true
     FlutterColumn(modifier, crossAxisAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
-        for (e in shown) key(e.key) {
-            EntryTransition(transitions.animationOf(e.key), transitions.isLeaving(e.key)) {
-                if (grouped) CompositionLocalProvider(LocalItemPosition provides transitions.positionOf(e.key)) { e.content() }
-                else e.content()
+        shown.forEachIndexed { index, e ->
+            key(e.key) {
+                val entry: @Composable () -> Unit = {
+                    EntryTransition(transitions.animationOf(e.key), transitions.isLeaving(e.key)) {
+                        if (grouped) CompositionLocalProvider(LocalItemPosition provides transitions.positionOf(e.key)) { e.content() }
+                        else e.content()
+                    }
+                }
+                if (grouped) entry()
+                else CompositionLocalProvider(LocalLeadSection provides (lead && index == 0)) { entry() }
             }
         }
     }

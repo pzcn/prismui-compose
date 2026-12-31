@@ -70,12 +70,12 @@ import kotlin.math.sqrt
 private const val GLOW_IN = 120L
 private const val GLOW_OUT = 360L
 private const val GLOW_SPREAD = 3f
-private const val PROFILE_TURNS = 64
 private const val HAIRLINE_WIDTH = 0.67f
 private const val RIM_REACH = 10f
 private const val CORNER_GAP = 0.03f
 private const val SHINE_SLOTS = 12
 private const val GOO_PILLS = 6
+private const val UNSEEN_LIFT = 1f / 255f
 
 private class ShineAround(val along: Float, val down: Float, val lit: Float)
 private class ShineBand(val depth: Float, val width: Float, val lit: Float)
@@ -90,7 +90,6 @@ private val shineBands = listOf(
     ShineBand(3f, 2f / 3, 0.065f), ShineBand(11f / 3, 2f / 3, 0.045f), ShineBand(13f / 3, 2f / 3, 0.035f),
 )
 private val noShine = FloatArray(2 * (6 + 2) + 2 * SHINE_SLOTS)
-private val flatProfile = FloatArray(PROFILE_TURNS)
 private val noGoo = FloatArray(10 * GOO_PILLS + 8)
 
 /** Lengths are dp. The shader shrinks [bevel] and [refraction] to fit a pane too small for them. */
@@ -112,6 +111,8 @@ data class LiquidGlassStyle(
     val rimAdded: Float = 0f,
     val endShade: Float = 0f,
     val dispersion: Float = 0f,
+    /** The opaque color under a pane that reads content drawn alone: where [dispersion] reaches past that content, the channels it left show this. */
+    val ground: Color = Color(0xFF000000),
     val rimBlur: Float = 0f,
     val hairline: Float = 0f,
     val hairlineSide: Float? = null,
@@ -219,6 +220,7 @@ data class LiquidGlassStyle(
                 rim = l(a.rim, b.rim), rimWidth = l(a.rimWidth, b.rimWidth), rimTail = l(a.rimTail, b.rimTail),
                 rimFocus = l(a.rimFocus, b.rimFocus), rimAdded = l(a.rimAdded, b.rimAdded),
                 endShade = l(a.endShade, b.endShade), dispersion = l(a.dispersion, b.dispersion),
+                ground = androidx.compose.ui.graphics.lerp(a.ground, b.ground, t),
                 rimBlur = l(a.rimBlur, b.rimBlur), hairline = l(a.hairline, b.hairline),
                 hairlineSide = l(a.hairlineSideOrLine, b.hairlineSideOrLine),
             )
@@ -316,9 +318,6 @@ data class LiquidGlassGlow(val center: Offset, val reach: Float, val strength: F
 sealed class LiquidGlassShape {
     /** A rounded rectangle (dp), no corner rounder than half the pane's short side. */
     data class Corners(val radii: CornerRadii) : LiquidGlassShape()
-
-    /** A path in the pane's own px from its top left; it must meet every ray from the center once. */
-    class Outline(val path: Path) : LiquidGlassShape()
 
     /** GooSurface's pills (dp, pane-local), each blending into the one before; [path] px. */
     class Goo(val path: Path, val pills: List<Rect>, val blends: List<Float>, val firstRadius: Float? = null) : LiquidGlassShape()
@@ -486,16 +485,6 @@ class LiquidGlassPaneState internal constructor(
     internal var moves by mutableIntStateOf(0)
     internal val shader: RuntimeShader? = if (shaderSupported) runCatching { RuntimeShader(LIQUID_GLASS_AGSL) }.getOrNull() else null
     internal val hazeShader: RuntimeShader? = if (shaderSupported) runCatching { RuntimeShader(LIQUID_GLASS_AGSL) }.getOrNull() else null
-    private var profiled: Path? = null
-    private var profile: FloatArray = flatProfile
-
-    internal fun profileOf(path: Path, center: Offset, density: Float): FloatArray {
-        if (path !== profiled) {
-            profiled = path
-            profile = liquidGlassProfile(path, center, density)
-        }
-        return profile
-    }
 }
 
 @Composable
@@ -619,7 +608,6 @@ fun DrawScope.drawLiquidGlass(
                 shadowDraw.invoke(this)
             }
         }
-        is LiquidGlassShape.Outline -> { corners = CornerRadii.ZERO; outline = Path().apply { addPath(shape.path, rect.topLeft) } }
         is LiquidGlassShape.Goo -> { corners = CornerRadii.ZERO; outline = Path().apply { addPath(shape.path, rect.topLeft) } }
     }
 
@@ -633,9 +621,10 @@ fun DrawScope.drawLiquidGlass(
     recordBackdrop(state, context, region, regionSize, behind, isolated)
 
     val veil = state.source?.veil?.invoke() ?: context.veil() ?: Color.Transparent
+    val clampedOpacity = opacity.coerceIn(0f, 1f)
     if (shader == null) {
         // Without the shader the pane frosts but does not bend.
-        drawFrostFallback(state, region, regionSize, outline, used, veil, corners, rect, rim)
+        drawFrostFallback(state, region, regionSize, outline, used, veil, corners, rect, rim, clampedOpacity)
         return
     }
     val passes = if (used.haze > 0f) listOf(used.copy(haze = 0f) to 1f, used.copy(blur = used.hazeBlur, haze = 0f) to used.haze)
@@ -655,14 +644,14 @@ fun DrawScope.drawLiquidGlass(
         layer.record(regionSize) { drawLayer(state.capture) }
         clipPath(outline) {
             translate(region.left, region.top) {
-                layer.alpha = alpha * opacity.coerceIn(0f, 1f)
+                layer.alpha = alpha * clampedOpacity
                 drawLayer(layer)
             }
         }
     }
-    if (rim != null) {
+    if (rim != null && clampedOpacity > 0f) {
         // The rim's line lies outside the pane, over the backdrop.
-        with(rim) { paintLine(rect, corners.topLeft.x) }
+        with(if (clampedOpacity < 1f) rim.scale(clampedOpacity) else rim) { paintLine(rect, corners.topLeft.x) }
     }
     val hazed = passes.size > 1
     state.replay = {
@@ -727,7 +716,9 @@ private fun DrawScope.drawFrostFallback(
     corners: CornerRadii,
     rect: Rect,
     rim: LiquidGlassRim?,
+    opacity: Float = 1f,
 ) {
+    if (opacity <= 0f) return
     val d = density
     val blur = max(style.blur, style.hazeBlur * style.haze) * d
     if (Build.VERSION.SDK_INT >= 31 && blur > 0.5f) {
@@ -735,21 +726,23 @@ private fun DrawScope.drawFrostFallback(
         state.pass.renderEffect = RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP).asComposeRenderEffect()
     }
     state.pass.colorFilter = ColorFilter.colorMatrix(ColorMatrix(optics(style.saturation, style.brightness)))
+    state.pass.alpha = opacity
     state.pass.record(size) { drawLayer(state.capture) }
     clipPath(outline) {
         translate(region.left, region.top) { drawLayer(state.pass) }
-        if (veil.alpha > 0f) drawRect(veil)
-        drawPath(outline, style.tint)
+        if (veil.alpha > 0f) drawRect(veil.copy(alpha = veil.alpha * opacity))
+        drawPath(outline, style.tint.copy(alpha = style.tint.alpha * opacity))
+        val rimAlpha = style.rim * opacity
         drawPath(
             outline,
             Brush.linearGradient(
-                listOf(Color.White.copy(alpha = style.rim), Color.White.copy(alpha = style.rim * 0.15f), Color.White.copy(alpha = style.rim * 0.5f)),
+                listOf(Color.White.copy(alpha = rimAlpha), Color.White.copy(alpha = rimAlpha * 0.15f), Color.White.copy(alpha = rimAlpha * 0.5f)),
                 start = rect.topLeft, end = rect.bottomRight,
             ),
             style = Stroke(style.rimWidth * 2 * d),
         )
     }
-    if (rim != null) with(rim) { paintLine(rect, corners.topLeft.x) }
+    if (rim != null) with(if (opacity < 1f) rim.scale(opacity) else rim) { paintLine(rect, corners.topLeft.x) }
 }
 
 private fun setUniforms(
@@ -786,11 +779,10 @@ private fun setUniforms(
     sh.setFloatUniform("uGlow", glow.center.x, glow.center.y, glow.strength, style.contrast)
     sh.setFloatUniform("uGlowSpread", glow.reach, glow.wash)
     sh.setFloatUniform("uEdge", style.hairline, style.dispersion, style.rimBlur)
+    sh.setFloatUniform("uGround", style.ground.red, style.ground.green, style.ground.blue)
     sh.setFloatUniform("uRim", style.rimTail, style.rimFocus, style.rimAdded, style.hairlineSideOrLine)
-    val outlined = when (shape) { is LiquidGlassShape.Corners -> 0f; is LiquidGlassShape.Outline -> 1f; is LiquidGlassShape.Goo -> 2f }
+    val outlined = when (shape) { is LiquidGlassShape.Corners -> 0f; is LiquidGlassShape.Goo -> 1f }
     sh.setFloatUniform("uOutlined", outlined)
-    val profile = if (shape is LiquidGlassShape.Outline) state.profileOf(shape.path, Offset(rect.width / 2, rect.height / 2), d) else flatProfile
-    sh.setFloatUniform("uProfile", profile)
     val shine = rim?.uniforms(Size(w, h), corners.topLeft.x) ?: noShine
     sh.setFloatUniform("uShineTurns", shine.copyOfRange(0, 8))
     sh.setFloatUniform("uShineLit", shine.copyOfRange(8, 16))
@@ -814,7 +806,6 @@ private fun innerOf(shape: LiquidGlassShape, corners: CornerRadii, size: Size, s
             val r = shape.firstRadius ?: 0f
             first to (if (r > 0) min(r, round) else round)
         }
-        is LiquidGlassShape.Outline -> return Rect.Zero
     }
     return liquidGlassInner(bounds, radius, size, style, shine)
 }
@@ -847,47 +838,6 @@ private fun gooUniforms(g: LiquidGlassShape.Goo): FloatArray {
     for (o in octants) { out += o.n; out += o.joint.x; out += o.joint.y; out += o.radius }
     for (o in octants) { out += o.center.x; out += o.center.y }
     return out.toFloatArray()
-}
-
-/** How far [outline] (px) reaches from [center] along 64 even turns, in dp, as the shader reads it. */
-internal fun liquidGlassProfile(outline: Path, center: Offset, density: Float): FloatArray {
-    val step = 2 * PI / PROFILE_TURNS
-    val profile = FloatArray(PROFILE_TURNS)
-    fun dir(o: Offset) = atan2(o.y.toDouble(), o.x.toDouble())
-    fun cross(from: Offset, to: Offset) {
-        val start = dir(from)
-        var span = dir(to) - start
-        if (span > PI) span -= 2 * PI else if (span <= -PI) span += 2 * PI
-        val edge = to - from
-        val first = ceil(min(start, start + span) / step).toInt()
-        val last = floor(max(start, start + span) / step).toInt()
-        for (turn in first..last) {
-            val rx = cos(turn * step).toFloat()
-            val ry = sin(turn * step).toFloat()
-            val facing = rx * edge.y - ry * edge.x
-            profile[((turn % PROFILE_TURNS) + PROFILE_TURNS) % PROFILE_TURNS] =
-                (if (abs(facing) < 1e-9) max(from.getDistance(), to.getDistance())
-                else (from.x * edge.y - from.y * edge.x) / facing) / density
-        }
-    }
-    val measure = android.graphics.PathMeasure((outline as androidx.compose.ui.graphics.AndroidPath).internalPath, false)
-    val pos = FloatArray(2)
-    do {
-        val length = measure.length
-        if (length <= 0f) continue
-        val samples = max(PROFILE_TURNS * 4, ceil(length / density).toInt())
-        fun pointAt(i: Int): Offset {
-            measure.getPosTan(length * i / samples, pos, null)
-            return Offset(pos[0], pos[1]) - center
-        }
-        var previous = pointAt(0)
-        for (i in 1..samples) {
-            val next = pointAt(i)
-            cross(previous, next)
-            previous = next
-        }
-    } while (measure.nextContour())
-    return profile
 }
 
 internal fun liquidGlassCornerCurves(size: Size, corners: CornerRadii): FloatArray {
@@ -965,15 +915,14 @@ private fun optics(saturation: Float, brightness: Float): FloatArray {
 
 /**
  * A pane of glass behind [content], after iOS's Liquid Glass: a pill unless
- * [borderRadius] (dp) or [outline] shapes it. It casts [shadows] only outside
- * itself. [pressed] lights it from the finger; [glow] lights it in its place.
+ * [borderRadius] (dp) shapes it. It casts [shadows] only outside itself.
+ * [pressed] lights it from the finger; [glow] lights it in its place.
  */
 @Composable
 fun LiquidGlass(
     style: LiquidGlassStyle,
     modifier: Modifier = Modifier,
     borderRadius: CornerRadii? = null,
-    outline: ((Size) -> Path)? = null,
     shadows: List<BoxShadow> = emptyList(),
     pressed: Boolean = false,
     glow: LiquidGlassGlow? = null,
@@ -1000,8 +949,7 @@ fun LiquidGlass(
             }
             .drawWithContent {
                 val d = density
-                val shape = if (outline != null) LiquidGlassShape.Outline(outline(size))
-                else LiquidGlassShape.Corners(borderRadius ?: CornerRadii.all(size.minDimension / 2 / d))
+                val shape = LiquidGlassShape.Corners(borderRadius ?: CornerRadii.all(size.minDimension / 2 / d))
                 val g = glow ?: LiquidGlassGlow(
                     center = (touch ?: Offset(size.width / 2, size.height / 2)) / d,
                     reach = size.height / d / sqrt(2f) * (1 + if (!pressed) GLOW_SPREAD * (1 - press) else 0f),
@@ -1013,9 +961,41 @@ fun LiquidGlass(
     ) { CompositionLocalProvider(LocalInLiftedPane provides true) { content() } }
 }
 
-/** Stands a button's content on glass, for a button with no fill. */
-fun liquidGlassButtonBackground(styleOf: (Set<WidgetState>) -> LiquidGlassStyle): ButtonLayerBuilder = { states, child ->
-    LiquidGlass(styleOf(states), pressed = WidgetState.Pressed in states) { child() }
+/**
+ * Stands a button's content on glass, for a button with no fill. A pane tinted
+ * with what [fillOf] resolves, clear where that is null.
+ */
+fun liquidGlassButtonBackground(
+    colorScheme: ColorScheme,
+    fillOf: (Set<WidgetState>) -> Color?,
+): ButtonBackground = ButtonBackground(
+    builder = { states, child ->
+        val fill = fillOf(states)
+        LiquidGlass(
+            if (fill == null) LiquidGlassStyle.regular(colorScheme) else LiquidGlassStyle.tinted(colorScheme, fill),
+            pressed = WidgetState.Pressed in states,
+        ) { child() }
+    },
+    fill = fillOf,
+)
+
+/** Shared helpers for clear glass lenses (dock, switch, segmented control). */
+object LensGlass {
+    fun seen(lift: Double): Double = if (lift > UNSEEN_LIFT) min(lift, 1.0) else 0.0
+    fun seen(lift: Float): Float = if (lift > UNSEEN_LIFT) min(lift, 1f) else 0f
+}
+
+/** Shared helpers for content seen through a lens. */
+object LensContent {
+    @Composable
+    fun bendsIn(): Boolean = LocalLiquidGlass.current.quality == LiquidGlassQuality.Ultra
+
+    fun lit(color: Color, brightness: Float): Color = Color(
+        red = min(color.red * brightness, 1f),
+        green = min(color.green * brightness, 1f),
+        blue = min(color.blue * brightness, 1f),
+        alpha = color.alpha,
+    )
 }
 
 /** Keeps the panes below on one level, as iOS's GlassEffectContainer does. (Panes here read the backdrop alone.) */

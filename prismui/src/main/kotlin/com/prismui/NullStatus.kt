@@ -255,8 +255,7 @@ fun NullStatus(
                             if (action != null) {
                                 Gap(24f)
                                 EnterItem(STAGGER_STEP * (if (description != null) 3 else 2)) {
-                                    val theme = Theme.data
-                                    Theme(theme.copy(visualDensity = VisualDensity.Standard)) { action() }
+                                    action()
                                 }
                             }
                         }

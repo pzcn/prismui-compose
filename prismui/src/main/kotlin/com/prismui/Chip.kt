@@ -22,13 +22,11 @@ fun Chip(
     onDeleted: (() -> Unit)? = null,
     onPressed: (() -> Unit)? = null,
     selected: Boolean = false,
-    /** Marks the chip with a chevron, for a press that opens a menu. */
-    opensMenu: Boolean = false,
 ) {
     val cs = Theme.colorScheme
     val deletable = onDeleted != null
     val filled = selected && !deletable
-    val trailing = if (deletable) Glyphs.close else if (opensMenu) Glyphs.chevronDown else null
+    val trailing = if (deletable) Glyphs.close else null
     SizedBoxExact(modifier, heightDp = TonalButtonSize.Section.button) {
         Card(
             shape = AppShape.full,
@@ -122,18 +120,5 @@ fun SizedBoxExact(modifier: Modifier = Modifier, widthDp: Float? = null, heightD
         exact.width = ew
         exact.height = eh
         layout(ew.roundToInt(), eh.roundToInt()) { p?.place(0, 0) }
-    }
-}
-
-@Composable
-fun MetaChip(label: String, modifier: Modifier = Modifier) {
-    val cs = Theme.colorScheme
-    ExactBox(modifier.shapeDecoration(AppShape.sm, raisedSurfaceLevel.colorOf(cs))) {
-        Padded(EdgeInsets(4f, 2f, 4f, 2f)) {
-            Text(
-                label, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = AppTextStyle.Caption2.of(emphasized = true).copy(color = cs.onSurfaceVariant),
-            )
-        }
     }
 }

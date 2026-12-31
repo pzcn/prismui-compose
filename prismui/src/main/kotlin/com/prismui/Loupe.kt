@@ -214,7 +214,9 @@ internal object MagnifierSwap {
             }
         }
         val setter = nc.methods.firstOrNull { it.name.startsWith("setPlatformMagnifierFactory") } ?: return
-        for (n in found) runCatching { setter.invoke(n, factory) }
+        for (n in found) {
+            val unused = runCatching { setter.invoke(n, factory) }
+        }
     }
 
     private fun magnifier(mc: Class<*>, target: () -> Pair<LoupeState, () -> Float>): Any =

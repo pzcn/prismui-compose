@@ -42,22 +42,32 @@ fun TooltipLabel(text: String, modifier: Modifier = Modifier, style: TextStyle? 
 fun HoverTooltip(message: String, modifier: Modifier = Modifier, content: @Composable () -> Unit) =
     Tooltip(message, modifier, triggerMode = TooltipTriggerMode.Manual, content = content)
 
-/** What [EmojiText] draws in which font; without one, emoji keep the text's font. */
+/** What [EmojiText] draws in which font; without one, emoji keep the text's font. Matches only non-ASCII sequences; [EmojiText] skips matching pure ASCII. */
 class EmojiFontData(val family: FontFamily, val pattern: Regex)
 
 val LocalEmojiFont = compositionLocalOf<EmojiFontData?> { null }
 
+private fun isAscii(text: String): Boolean {
+    for (i in 0 until text.length) {
+        if (text[i].code > 0x7F) return false
+    }
+    return true
+}
+
 fun emojiSpanOf(text: String, emojiFont: EmojiFontData?): AnnotatedString {
-    if (emojiFont == null) return AnnotatedString(text)
+    if (emojiFont == null || isAscii(text)) return AnnotatedString(text)
+    val iterator = emojiFont.pattern.findAll(text).iterator()
+    if (!iterator.hasNext()) return AnnotatedString(text)
     return buildAnnotatedString {
         var last = 0
-        for (m in emojiFont.pattern.findAll(text)) {
+        do {
+            val m = iterator.next()
             if (m.range.first > last) append(text.substring(last, m.range.first))
             pushStyle(SpanStyle(fontFamily = emojiFont.family))
             append(m.value)
             pop()
             last = m.range.last + 1
-        }
+        } while (iterator.hasNext())
         if (last < text.length) append(text.substring(last))
     }
 }

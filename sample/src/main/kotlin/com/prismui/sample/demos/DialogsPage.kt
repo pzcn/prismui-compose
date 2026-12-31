@@ -97,11 +97,13 @@ fun DialogsPage() {
 /** A page of the paged sheet demo, one row taller than the page before. */
 @Composable
 private fun SheetDemoPage(depth: Int) {
-    val showInSheet = com.prismui.rememberShowInSheet()
+    val showNestedSheet = com.prismui.rememberShowNestedSheet()
     FlutterColumn(stretch = false, crossAxisAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
         SheetToolBar(appBar = { AppBar(title = { Text("Page $depth") }) })
         ListSection(count = depth + 1, footer = "Page $depth of a paged sheet.", last = true) { i ->
-            if (i == 0) DecorationListItem(title = { Text("Next page") }, onPressed = { showInSheet { SheetDemoPage(depth + 1) } })
+            if (i == 0) DecorationListItem(title = { Text("Next page") }, onPressed = {
+                val unused = showNestedSheet { SheetDemoPage(depth + 1) }
+            })
             else DecorationListItem(title = { Text("Row $i") }, onPressed = {})
         }
         SizedBoxExact(heightDp = 24f) {}

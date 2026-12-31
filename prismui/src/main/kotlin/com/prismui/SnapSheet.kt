@@ -66,7 +66,7 @@ private const val SHEET_CORNER = 38f
 const val sheetFloatInset = 8.0
 
 /** UIKit's presentation spring, mass 3 and stiffness 1000, run critically damped. */
-private const val STIFFNESS = 1000.0 / 3
+private const val STIFFNESS = sheetSpringStiffness
 private val OMEGA = sqrt(STIFFNESS)
 
 /** A sheet thrown at its detent overshoots it slightly on iOS. */
@@ -194,9 +194,32 @@ class SnapSheetRoute<T>(
 
     internal val below: SnapSheetRoute<*>? get() = routeBelow as? SnapSheetRoute<*>
     private var closingVelocity = 0.0
+    private var trackedCoveredRoute: Route<*>? = null
+
+    internal var coverMoves: Boolean = false
+        set(value) {
+            field = value
+            syncCoveredMotion()
+        }
+
+    private fun syncCoveredMotion() {
+        val target = if (isActive) routeBelow else null
+        if (trackedCoveredRoute !== target) {
+            trackedCoveredRoute?.coveredByMovingSheet = false
+            trackedCoveredRoute = target
+        }
+        trackedCoveredRoute?.coveredByMovingSheet = coverMoves
+    }
 
     override fun didChangeNext(next: Route<*>?) {
         if (next !is SnapSheetRoute<*>) coverReach = 0.0
+        syncCoveredMotion()
+    }
+
+    override fun dispose() {
+        trackedCoveredRoute?.coveredByMovingSheet = false
+        trackedCoveredRoute = null
+        super.dispose()
     }
 
     internal fun dismiss() {
@@ -246,10 +269,20 @@ class SnapSheetRoute<T>(
 
 private sealed class Activity {
     class Resting(val stop: Int) : Activity()
-    class Holding(var height: Double, val dragged: Boolean, var overshoot: Double = 0.0) : Activity()
+    class Holding(
+        var height: Double,
+        val dragged: Boolean,
+        var overshoot: Double = 0.0,
+        var outside: Double? = null,
+    ) : Activity()
 
     /** An offset from the detent, which carries the sheet along as it moves. */
     class Settling(val stop: Int, var offset: Double, var velocity: Double, val ratio: Double) : Activity()
+
+    /** Glides along the sheet spring while the keyboard departs. */
+    class Gliding(val stop: Int, from: Double) : Activity() {
+        val glide = DepartureGlide().apply { begin(from) }
+    }
 }
 
 /**
@@ -262,6 +295,7 @@ class SheetModel internal constructor(private val route: SnapSheetRoute<*>) {
     internal val fitsContent = route.fitsContent
     internal var version by mutableIntStateOf(0)
     internal var settling by mutableStateOf(false)
+    internal var gliding by mutableStateOf(false)
 
     /** Whether the sheet stands at its tallest detent. */
     var open by mutableStateOf(false)
@@ -275,9 +309,27 @@ class SheetModel internal constructor(private val route: SnapSheetRoute<*>) {
     private var available = 0.0
     private var width = 0.0
     private var keyboard = 0.0
+    private var liveKeyboard = 0.0
+    internal val effectiveKeyboard: Double get() = keyboard
+    internal var departure: KeyboardDeparture? = null
     internal var fitHeight = Double.POSITIVE_INFINITY
     internal var contentLimit = 0.0
-    private var activity: Activity = Activity.Resting(0)
+    private var contentRoom = 0.0
+    private var currentActivity: Activity = Activity.Resting(0)
+    private var activity: Activity
+        get() = currentActivity
+        set(value) {
+            currentActivity = value
+            route.coverMoves = when (value) {
+                is Activity.Settling -> true
+                is Activity.Holding -> value.dragged
+                is Activity.Resting, is Activity.Gliding -> false
+            }
+            gliding = value is Activity.Gliding
+        }
+
+    private val departing: Boolean get() = activity is Activity.Gliding && (departure?.isLeaving == true)
+    private val dragged: Boolean get() = (activity as? Activity.Holding)?.dragged == true
 
     /** iOS floats a rising sheet in from the full width but leaves it floating. */
     internal var risen = false
@@ -288,26 +340,31 @@ class SheetModel internal constructor(private val route: SnapSheetRoute<*>) {
     private val peak get() = max(available - stackedSheetPeek, 0.0)
 
     /** The tallest detent, lifted by the keyboard up to a peek below the top. */
-    private val top: Double
-        get() {
-            val tallest = detents.last() * available
-            val room = (peak - tallest).coerceIn(0.0, PEAK_EASE)
-            return peak - rounded(peak - tallest - keyboard, room)
-        }
+    private val top: Double get() = topFor(keyboard)
+
+    private fun topFor(kb: Double): Double {
+        val tallest = detents.last() * available
+        val room = (peak - tallest).coerceIn(0.0, PEAK_EASE)
+        return peak - rounded(peak - tallest - kb, room)
+    }
 
     /** A fit sheet follows its content up to each detent but never rests below the shortest one. */
-    private val stops: List<Double>
-        get() {
-            val shortest = detents.first() * available
-            val t = top
-            return detents.map { max(stopFor(it * available, shortest, t), keyboard) - keyboard }
-        }
+    private val stops: List<Double> get() = stopsFor(fitHeight)
 
-    private fun stopFor(detent: Double, shortest: Double, top: Double): Double {
-        val rest = fitHeight.coerceIn(shortest, max(shortest, detent))
-        val blank = rest - min(fitHeight, rest)
+    private fun stopsFor(fit: Double): List<Double> {
+        val shortest = detents.first() * available
+        val t = top
+        return detents.map { max(stopFor(it * available, shortest, t, fit), keyboard) - keyboard }
+    }
+
+    private fun stopFor(detent: Double, shortest: Double, top: Double, fit: Double): Double {
+        val rest = fit.coerceIn(shortest, max(shortest, detent))
+        val blank = rest - min(fit, rest)
         return min(top, rest + rounded(keyboard - blank, blank / 2))
     }
+
+    private fun outsideOf(h: Double, s: List<Double>): Double? =
+        if (h > s.last() + PRECISION || h < s.first() - PRECISION) h else null
 
     val minHeight get() = stops.first()
     val maxHeight get() = stops.last()
@@ -315,8 +372,13 @@ class SheetModel internal constructor(private val route: SnapSheetRoute<*>) {
 
     private fun heightIn(stops: List<Double>): Double = when (val a = activity) {
         is Activity.Resting -> stops[a.stop]
-        is Activity.Holding -> a.height.coerceIn(stops.first(), stops.last()) + sheetRubberBand(a.overshoot, stretchExtent(stops.last()))
+        is Activity.Holding -> {
+            val lo = min(stops.first(), a.outside ?: stops.first())
+            val hi = max(stops.last(), a.outside ?: stops.last())
+            a.height.coerceIn(lo, hi) + sheetRubberBand(a.overshoot, stretchExtent(stops.last()))
+        }
         is Activity.Settling -> stops[a.stop] + a.offset
+        is Activity.Gliding -> a.glide.value - keyboard
     }
 
     private fun stretchExtent(tallest: Double) = (peak - keyboard - tallest).coerceIn(0.0, RUBBER_BAND_EXTENT)
@@ -328,12 +390,15 @@ class SheetModel internal constructor(private val route: SnapSheetRoute<*>) {
         get() {
             val shortest = detents.first() * available
             val tallest = detents.last() * available
-            val h = height
+            val h = when (val a = activity) {
+                is Activity.Gliding -> stops[a.stop]
+                else -> height
+            }
             if (tallest - shortest < PRECISION) return if (h >= tallest - PRECISION) 1.0 else 0.0
             return ((h - shortest) / (tallest - shortest)).coerceIn(0.0, 1.0)
         }
 
-    val float get() = (1 - reach) * (1 - (keyboard / KEYBOARD_UNFLOAT).coerceIn(0.0, 1.0))
+    val float get() = (1 - reach) * (1 - (liveKeyboard / KEYBOARD_UNFLOAT).coerceIn(0.0, 1.0))
 
     fun scaleAt(float: Double) = if (width > 0) 1 - 2 * sheetFloatInset * float / width else 1.0
 
@@ -350,29 +415,77 @@ class SheetModel internal constructor(private val route: SnapSheetRoute<*>) {
             val h = when (val a = activity) {
                 is Activity.Resting -> s[a.stop]
                 is Activity.Settling -> s[a.stop]
+                is Activity.Gliding -> s[a.stop]
                 is Activity.Holding -> a.height
             }
             return h >= s.last() - PRECISION
         }
 
-    /** The room the content lays out in. */
     /** The content's limit again after a refit, with the last layout's space. */
-    internal fun relayoutLimit(): Double = beginLayout(available, width, keyboard)
+    internal fun relayoutLimit(nowNanos: Long = System.nanoTime()): Double = beginLayout(available, width, liveKeyboard, nowNanos)
 
-    internal fun beginLayout(available: Double, width: Double, keyboard: Double): Double {
+    internal fun beginLayout(available: Double, width: Double, keyboard: Double, nowNanos: Long = System.nanoTime()): Double {
         this.available = available
         this.width = width
-        this.keyboard = keyboard
+        this.liveKeyboard = keyboard
+        val leaving = departure?.also { it.keyboardIs(keyboard) }?.isLeaving == true
+        this.keyboard = if (leaving && !dragged) 0.0 else keyboard
+        val s = stops
+        val cur = activity
+        if (cur is Activity.Gliding) {
+            glideOn(cur, s, leaving, nowNanos)
+        }
+        val h = when (val a = activity) {
+            is Activity.Gliding -> s[a.stop]
+            else -> heightIn(s)
+        }
+        val measured = when (val a = activity) {
+            is Activity.Resting -> if (h >= s.last() - PRECISION) detents.size - 1 else a.stop
+            is Activity.Gliding -> if (h >= s.last() - PRECISION) detents.size - 1 else a.stop
+            else -> if (h >= s.last() - PRECISION) detents.size - 1 else null
+        }
+        val above = if (leaving) topFor(0.0) else top - this.keyboard
+        contentRoom = if (measured == null || !fitsContent) max(h, s.first())
+        else max(min(detents[measured] * available, above), h)
+        contentLimit = contentRoom
+        return contentLimit
+    }
+
+    internal fun departed() {
+        glideIfLeaving()
+        changed()
+    }
+
+    private fun glideIfLeaving() {
+        val a = activity
+        if (departure?.isLeaving != true || a is Activity.Gliding || dragged) return
         val s = stops
         val h = heightIn(s)
-        val measured = when {
-            h >= s.last() - PRECISION -> detents.size - 1
-            activity is Activity.Resting -> (activity as Activity.Resting).stop
-            else -> null
+        val stop = when (a) {
+            is Activity.Resting -> a.stop
+            is Activity.Settling -> a.stop
+            else -> nearestStop(s, h)
         }
-        contentLimit = if (measured == null || !fitsContent) max(h, s.first())
-        else max(min(detents[measured] * available, top - keyboard), h)
-        return contentLimit
+        stopTicker()
+        activity = Activity.Gliding(stop, h + keyboard)
+    }
+
+    private fun nearestStop(s: List<Double>, h: Double): Int {
+        var nearest = 0
+        for (i in s.indices) {
+            if (abs(s[i] - h) < abs(s[nearest] - h)) nearest = i
+        }
+        return nearest
+    }
+
+    private fun glideOn(glidingActivity: Activity.Gliding, s: List<Double>, leaving: Boolean, nowNanos: Long) {
+        val end = if (fitsContent) departure?.destination else null
+        val rest = if (end == null) s[glidingActivity.stop] else stopsFor(end)[glidingActivity.stop]
+        val target = max(rest, s.first()) + keyboard
+        glidingActivity.glide.at(target, nowNanos)
+        if (glidingActivity.glide.isAt(target) && !leaving && end == null) {
+            activity = Activity.Resting(glidingActivity.stop)
+        }
     }
 
     internal val tallestRoom get() = min(detents.last() * available, top - keyboard)
@@ -408,13 +521,19 @@ class SheetModel internal constructor(private val route: SnapSheetRoute<*>) {
 
     private fun changed() { version++ }
 
-    private fun hold(dragged: Boolean) {
+    private fun hold(dragged: Boolean): Boolean {
+        if (closing && dragged) return false
         val a = activity
-        if (a is Activity.Holding && a.dragged == dragged) return
+        if (a is Activity.Holding) {
+            if (a.dragged == dragged || (a.dragged && !dragged)) return true
+        }
         val s = stops
         val h = heightIn(s)
         stopTicker()
-        activity = Activity.Holding(min(h, s.last()), dragged, overshootOf(h - s.last(), stretchExtent(s.last())))
+        val stretch = if (h > s.last()) overshootOf(h - s.last(), stretchExtent(s.last())) else 0.0
+        val base = if (stretch > 0.0) s.last() else h
+        activity = Activity.Holding(base, dragged, stretch, outsideOf(base, s))
+        return true
     }
 
     /** Flutter measures a finger's moves at the scale the sheet had at its down. */
@@ -436,17 +555,23 @@ class SheetModel internal constructor(private val route: SnapSheetRoute<*>) {
     private fun dragByPixels(delta: Double, stretches: Boolean): Double {
         // A drag the pop caught mid-gesture would hold the route from leaving.
         if (closing) return delta
-        hold(dragged = true)
+        val prevActivity = activity
+        if (!hold(dragged = true)) return delta
         val held = activity as Activity.Holding
         val s = stops
-        held.height = held.height.coerceIn(s.first(), s.last())
+        val outside = held.outside
+        val shortest = min(s.first(), outside ?: s.first())
+        val tallest = max(s.last(), outside ?: s.last())
+        val prevHeight = held.height
+        val prevOvershoot = held.overshoot
+        held.height = held.height.coerceIn(shortest, tallest)
         val extent = s.first() + keyboard
         var rest = delta
         if (rest < 0) {
             val relax = max(rest, -held.overshoot)
             held.overshoot += relax
             rest -= relax
-            val shrink = max(rest, min(s.first() - held.height, 0.0))
+            val shrink = max(rest, min(shortest - held.height, 0.0))
             held.height += shrink
             rest -= shrink
             if (rest < 0 && extent > 0) {
@@ -461,7 +586,7 @@ class SheetModel internal constructor(private val route: SnapSheetRoute<*>) {
                 route.drag(shown + restored)
                 rest -= restored * extent
             }
-            val grow = min(rest, max(s.last() - held.height, 0.0))
+            val grow = min(rest, max(tallest - held.height, 0.0))
             held.height += grow
             rest -= grow
             if (stretches && stretchExtent(s.last()) > 0) {
@@ -469,7 +594,12 @@ class SheetModel internal constructor(private val route: SnapSheetRoute<*>) {
                 rest = 0.0
             }
         }
-        changed()
+        if (outside != null) {
+            held.outside = outsideOf(held.height, s)
+        }
+        if (activity !== prevActivity || held.height != prevHeight || held.overshoot != prevOvershoot) {
+            changed()
+        }
         return delta - rest
     }
 
@@ -502,6 +632,7 @@ class SheetModel internal constructor(private val route: SnapSheetRoute<*>) {
 
     /** One detent toward [direction], as a turn of a wheel moves the sheet. */
     fun settleTowards(direction: Double) {
+        if (departing) return
         val s = stops
         val h = heightIn(s)
         var target = 0
@@ -514,6 +645,7 @@ class SheetModel internal constructor(private val route: SnapSheetRoute<*>) {
         val current = when (val a = activity) {
             is Activity.Resting -> a.stop
             is Activity.Settling -> a.stop
+            is Activity.Gliding -> a.stop
             is Activity.Holding -> null
         }
         if (current != null && s[current] == s[target]) return
@@ -637,16 +769,36 @@ private class SheetNestedScroll(val sheet: SheetModel, val contentScrolled: () -
 @Composable
 private fun SnapSheetView(route: SnapSheetRoute<*>) {
     val scope = rememberCoroutineScope()
-    val model = remember { SheetModel(route) }
+    val editingTracker = LocalEditingTextTracker.current
+    val departure = remember(editingTracker) { KeyboardDeparture { editingTracker?.isEditing == true } }
+    val model = remember { SheetModel(route).also { it.departure = departure } }
+    model.departure = departure
     val scroll = remember { SheetScroll(model) }
     val cs = Theme.colorScheme
     val sheetColor = SurfaceLevel.Page.colorOf(cs)
     val theme = Theme.data
     val display = displayRadius()
     val keyboard = viewInsets.bottom
+    var glideNanos by remember { mutableStateOf(System.nanoTime()) }
+    androidx.compose.runtime.DisposableEffect(editingTracker, departure, model) {
+        val onEditChange: () -> Unit = { departure.onFocusChanged() }
+        val onDepart: () -> Unit = { model.departed() }
+        editingTracker?.addListener(onEditChange)
+        departure.addListener(onDepart)
+        onDispose {
+            editingTracker?.removeListener(onEditChange)
+            departure.removeListener(onDepart)
+        }
+    }
     // The settle runs frame by frame while it lasts.
     LaunchedEffect(model.settling) {
         if (model.settling) while (true) { val now = withFrameNanos { it }; if (!model.tick(now)) break }
+    }
+    LaunchedEffect(model.gliding) {
+        if (model.gliding) while (model.gliding) {
+            glideNanos = withFrameNanos { it }
+            model.version++
+        }
     }
     LaunchedEffect(route.animation.status) {
         if (route.animation.status == AnimationStatus.Reverse) model.stop()
@@ -662,6 +814,7 @@ private fun SnapSheetView(route: SnapSheetRoute<*>) {
                         LocalSheetCorners provides model.corners,
                         LocalSheetOverhang provides SheetOverhang(model.lift, route.fitsContent),
                         LocalSheetDismiss provides route.dismissHandler,
+                        LocalKeyboardDeparture provides departure,
                     ) {
                         SheetContent(model) { route.builder(scroll) }
                     }
@@ -704,7 +857,7 @@ private fun SnapSheetView(route: SnapSheetRoute<*>) {
             val availableDp = h / d.toDouble()
             val widthDp = w / d.toDouble()
             val m = ms.first()
-            model.beginLayout(availableDp, widthDp, keyboard.toDouble())
+            model.beginLayout(availableDp, widthDp, keyboard.toDouble(), glideNanos)
             // The surface fills the viewport; the content lays out within its room.
             val p = m.measure(Constraints.fixed(w, h))
             val shown = model.height
@@ -715,7 +868,7 @@ private fun SnapSheetView(route: SnapSheetRoute<*>) {
                     val pres = route.animation.value
                     if (pres >= 1) model.risen = true
                     val float = if (model.risen) model.float else model.float * pres.coerceIn(0.0, 1.0)
-                    val sheetH = max(shown, model.minHeight) + keyboard
+                    val sheetH = max(shown, model.minHeight) + model.effectiveKeyboard
                     val cover = route.secondaryAnimation.value * route.coverReach * model.reach
                     val scale = (1 - (1 - stackedSheetScale) * cover) * model.scaleAt(float)
                     val belowH = max(model.minHeight - shown, 0.0)

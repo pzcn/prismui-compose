@@ -39,9 +39,20 @@ import com.prismui.foundation.CornerRadii
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-private val ACTION_SIZE = TonalButtonSize.Section
+private const val LIST_HEADER_TRAILING_HEIGHT = 36f
+private const val HEADER_ACTION_GLYPH_SIZE = 22f
+private const val HEADER_ACTION_WIDTH = listRowMinHeight
+private const val HEADER_ACTION_REACH = (HEADER_ACTION_WIDTH - HEADER_ACTION_GLYPH_SIZE) / 2f
+private const val HEADER_ACTION_OVERHANG =
+    HEADER_ACTION_REACH + listLeadingGlyphInkInset * HEADER_ACTION_GLYPH_SIZE / com.prismui.icons.Glyph.SIZE
 
-/** A section's title, which grows to fit its action buttons. */
+/** Marks whether the section below is the leading section of its container. */
+internal val LocalLeadSection = compositionLocalOf<Boolean?> { null }
+
+/**
+ * A section's title. Its actions stand bare in the accent color, as iOS sets
+ * a button in a list's content, so the title sits where it does without them.
+ */
 @Composable
 fun ListHeader(
     title: String,
@@ -57,19 +68,25 @@ fun ListHeader(
     val pad = padding ?: listHeaderPadding()
     val header = LocalListTextScale.current.header
     val lineHeight = rememberMeasure().textHeight(header)
-    val hasActions = actions.isNotEmpty() || trailing != null
-    val overhang = if (caption == null && hasActions) (ACTION_SIZE.button - lineHeight) / 2 else 0f
+    val grows = trailing != null
+    val overhang = if (caption == null && grows) (LIST_HEADER_TRAILING_HEIGHT - lineHeight) / 2 else 0f
     val titleStyle = header.of(emphasized = true).copy(color = Theme.colorScheme.onSurfaceVariant)
     val captionStyle = listCaptionStyle
+    val lead = atTop || LocalLeadSection.current == true
     val outer = EdgeInsets(
         pad.left,
-        if (atTop) 0f else max(0f, pad.top - overhang),
+        if (lead) 0f else max(0f, pad.top - overhang),
         pad.right,
-        if (hasActions) max(listHeaderGap, pad.bottom - overhang) else pad.bottom,
+        if (grows) max(listHeaderGap, pad.bottom - overhang) else pad.bottom,
     )
-    Padded(outer, modifier.fillMaxWidth()) {
+    HeaderWithActions(
+        padding = outer,
+        actions = actions,
+        gap = 12f,
+        modifier = modifier.fillMaxWidth(),
+    ) {
         ExpandedRow(
-            minHeight = if (hasActions) ACTION_SIZE.button else 0f,
+            minHeight = if (grows) LIST_HEADER_TRAILING_HEIGHT else 0f,
             spacing = 12f,
             expanded = {
                 if (caption == null) Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis, style = titleStyle)
@@ -80,23 +97,95 @@ fun ListHeader(
             },
         ) {
             trailing?.invoke()
-            if (actions.isNotEmpty()) ListHeaderActions(actions)
+        }
+    }
+}
+
+/**
+ * A header's [content] with its actions bare at the end, the last glyph's ink
+ * on the end inset and the tap targets reaching up into the gap above but
+ * never below the header, so the content sits where it does without them.
+ */
+@Composable
+fun HeaderWithActions(
+    padding: EdgeInsets,
+    actions: List<IconButtonData>,
+    gap: Float,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
+    if (actions.isEmpty()) {
+        Padded(padding, modifier) { content() }
+        return
+    }
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val reachTop = max(0f, padding.top - HEADER_ACTION_REACH)
+    val glyphShift = padding.top - padding.bottom - reachTop
+    val end = if (rtl) padding.left else padding.right
+    val actionPadding = EdgeInsets(0f, max(0f, glyphShift), 0f, max(0f, -glyphShift))
+    val reserve = HEADER_ACTION_WIDTH * actions.size - HEADER_ACTION_OVERHANG
+    val exact = remember { ExactSize() }
+    Layout(
+        modifier = modifier.exactSize(exact),
+        content = {
+            Padded(padding) {
+                ExpandedRow(spacing = gap, expanded = content) {
+                    SizedBoxExact(widthDp = max(0f, reserve)) {}
+                }
+            }
+            HeaderActions(actions, actionPadding)
+        },
+    ) { ms, c ->
+        val rowP = ms[0].measureExact(ExactConstraints.take(c))
+        val rw = rowP.exactWidth(rowP.width)
+        val rh = rowP.exactHeight(rowP.height)
+        val actH = max(0f, rh - reachTop * density)
+        val actP = ms[1].measureExact(ExactConstraints(0f, Float.POSITIVE_INFINITY, actH, actH))
+        exact.width = rw
+        exact.height = rh
+        val endOffset = (end - HEADER_ACTION_OVERHANG) * density
+        val actW = actP.exactWidth(actP.width)
+        layout(rowP.width, rowP.height) {
+            placeExact(rowP, 0f, 0f)
+            placeExact(actP, if (rtl) endOffset else rw - endOffset - actW, reachTop * density)
         }
     }
 }
 
 @Composable
-private fun ListHeaderActions(actions: List<IconButtonData>) {
-    val grouped = if (actions.size > 1) actions.take(2) else null
-    TonalButtonTheme(size = ACTION_SIZE) {
-        FlutterRow(spacing = appBarActionSpace) {
-            if (grouped != null) {
-                TonalButtonGroup(size = ACTION_SIZE, count = grouped.size) {
-                    for (d in grouped) AppBarActionButton(d)
+private fun HeaderActions(actions: List<IconButtonData>, padding: EdgeInsets) {
+    val cs = Theme.colorScheme
+    ButtonTheme(LocalButtonTheme.current.copy(icon = ButtonStyle())) {
+        FlutterRow {
+            for (data in actions) {
+                val button: @Composable ((() -> Unit)?) -> Unit = { onPressed ->
+                    IconButton(
+                        tooltip = data.tooltip,
+                        isSelected = data.isSelected,
+                        style = ButtonStyle.from(
+                            foregroundColor = cs.primary,
+                            backgroundColor = Colors.Transparent,
+                            minimumSize = androidx.compose.ui.geometry.Size.Zero,
+                            padding = padding,
+                            iconSize = HEADER_ACTION_GLYPH_SIZE,
+                            tapTargetSize = TapTargetSize.ShrinkWrap,
+                            pressLook = PressLook.Tint,
+                        ),
+                        onPressed = if (data.isLoading) null else onPressed,
+                        icon = {
+                            if (data.isLoading) ActivityIndicator(size = HEADER_ACTION_GLYPH_SIZE)
+                            else com.prismui.icons.GlyphIcon(
+                                data.resolveGlyph(selectedFallback = com.prismui.icons.Glyphs.check),
+                                fill = 0f,
+                            )
+                        },
+                    )
                 }
-            }
-            for (d in actions.drop(grouped?.size ?: 0)) {
-                ElasticPress(enabled = !d.isLoading && d.onPressed != null) { AppBarActionButton(d) }
+                SizedBoxExact(widthDp = HEADER_ACTION_WIDTH) {
+                    val items = data.menuItems
+                    if (items == null) button(data.onPressed)
+                    else PopupAnchor(targetBuilder = { open -> button(open) }, popupBuilder = { PopupMenu(items()) })
+                }
             }
         }
     }
@@ -212,8 +301,62 @@ fun ListFooter(text: String, modifier: Modifier = Modifier, last: Boolean = fals
 
 @Composable
 fun ListSectionGap() {
-    val h = listHeaderPadding().top
+    val h = if (LocalLeadSection.current == true) 0f else listHeaderPadding().top
     Spacer(Modifier.height(h.dp).exactSizeDp(heightDp = h))
+}
+
+/** Sections one widget lays out together, the first of them maybe a page's. */
+@Composable
+fun SectionColumn(
+    children: List<@Composable () -> Unit>,
+    modifier: Modifier = Modifier,
+) {
+    val lead = LocalLeadSection.current ?: true
+    FlutterColumn(modifier.fillMaxWidth(), stretch = true) {
+        children.forEachIndexed { index, child ->
+            CompositionLocalProvider(LocalLeadSection provides (lead && index == 0)) {
+                child()
+            }
+        }
+    }
+}
+
+/** A scrollable page of sections, landing its first section at [contentTopPadding]. */
+@Composable
+fun SectionsView(
+    children: List<@Composable () -> Unit>,
+    modifier: Modifier = Modifier,
+    banner: (@Composable () -> Unit)? = null,
+    bottom: Float = 16f,
+    state: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
+) {
+    val pad = ListInsets.current.page(top = contentTopPadding, bottom = bottom + bottomInset)
+    PrismLazyColumn(modifier = modifier, state = state, padding = pad) { registry ->
+        val items = ArrayList<@Composable () -> Unit>()
+        if (banner != null) items += banner
+        children.forEachIndexed { index, child ->
+            items += {
+                CompositionLocalProvider(LocalLeadSection provides (index == 0)) { child() }
+            }
+        }
+        prismItems(items.size, registry) { i -> items[i]() }
+    }
+}
+
+/** Lazy builder form of [SectionsView]. */
+@Composable
+fun SectionsView(
+    itemCount: Int,
+    modifier: Modifier = Modifier,
+    bottom: Float = 16f,
+    state: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
+    key: ((Int) -> Any)? = null,
+    itemContent: @Composable (index: Int) -> Unit,
+) {
+    val pad = ListInsets.current.page(top = contentTopPadding, bottom = bottom + bottomInset)
+    PrismListView(itemCount = itemCount, modifier = modifier, state = state, padding = pad, key = key) { i ->
+        CompositionLocalProvider(LocalLeadSection provides (i == 0)) { itemContent(i) }
+    }
 }
 
 /** Index of a row within its group, and the group's separator state. */
@@ -304,6 +447,7 @@ fun DecorationListItem(
     modifier: Modifier = Modifier,
     subtitle: (@Composable () -> Unit)? = null,
     leading: (@Composable () -> Unit)? = null,
+    useItemIcon: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
     isSelected: Boolean? = null,
     horizontalTitleGap: Float? = null,
@@ -380,7 +524,9 @@ fun DecorationListItem(
             ) {
                 FillsBoundedHeight {
                     ListRow(
-                        leading = leading?.let { l -> { ActivateBox(active = !sorting) { l() } } },
+                        leading = leading,
+                        useItemIcon = useItemIcon,
+                        leadingIgnoresPointer = sorting,
                         padding = contentPadding ?: EdgeInsets(
                             if (rtl) (if (trailing == null) insets.leading else insets.trailing) else insets.leading, 0f,
                             if (rtl) insets.leading else (if (trailing == null) insets.leading else insets.trailing), 0f,
@@ -401,7 +547,7 @@ fun DecorationListItem(
     if (!proxyDecorator) {
         ExactBox(modifier) { card() }
     } else {
-        Box(modifier.clip(AppShape.all(AppCorner.listGroup * proxy!!.lift).asShape())) { card() }
+        Box(modifier.clip(AppShape.all(AppCorner.listGroup * proxy.lift).asShape())) { card() }
     }
     @Suppress("UNUSED_VARIABLE") val unused = measure
 }

@@ -99,7 +99,7 @@ internal class DragFollower(private val route: Route<*>, private val onChanged: 
         velocity = Offset(xs.dx(time).toFloat(), ys.dx(time).toFloat())
         val a = arrival
         val arrived = a != null && (value.x - a) * (from - a) <= 0
-        if (arrived) value = Offset(a!!, value.y)
+        if (arrived) value = Offset(a, value.y)
         if (arrived || (xs.isDone(time) && ys.isDone(time))) {
             velocity = Offset.Zero
             job = null
@@ -125,6 +125,13 @@ abstract class DragBackRoute<T> : Route<T>() {
     /** Whether the finger is still down on a drag back. */
     var isDragBackHeld = false
         private set
+
+    private var popRequested = false
+
+    // A route removed or replaced is no longer active either, but must not be driven out.
+    private val isPopped: Boolean
+        get() = !isActive && (popRequested || (controller.status != AnimationStatus.Forward && controller.status != AnimationStatus.Completed))
+
     var dragBackOrigin = Offset.Zero
         private set
     var dragBackExtent = Size.Zero
@@ -185,7 +192,7 @@ abstract class DragBackRoute<T> : Route<T>() {
             val done = CompletableDeferred<Unit>()
             follower!!.moveTo(Offset(((1 - target) * width).toFloat(), 0f), releaseSpring, Offset((speed * width).toFloat(), 0f), endsOnArrival = pops)
                 .invokeOnCompletion {
-                    if (follower != null) controller.value = target
+                    if (follower != null && (pops || !isPopped)) controller.value = target
                     done.complete(Unit)
                 }
             return done
@@ -237,12 +244,38 @@ abstract class DragBackRoute<T> : Route<T>() {
         f.moveTo(dragBackTargetOf(dragBackTranslation), dragBackFollowSpring(first))
     }
 
+    protected fun onDragBackPop() {
+        popRequested = true
+        if (isDragBackActive && !isDragBackHeld) {
+            follower?.stop()
+        }
+    }
+
+    override fun didPop(result: T?): Boolean {
+        val popped = super.didPop(result)
+        if (popped) onDragBackPop()
+        return popped
+    }
+
     private fun endDragBack(velocity: Offset) {
         isDragBackHeld = false
         follower?.stop()
-        val pops = if (isCurrent) dragBackPops(dragBackTranslation, velocity) else !isActive
+        val pops = if (isCurrent) dragBackPops(dragBackTranslation, velocity) else isPopped
         val settled = settleDragBack(pops, velocity)
-        if (settled == null) finishDragBack() else settled.invokeOnCompletion { finishDragBack() }
+        // A route that has left, popped or replaced, no longer stands between
+        // pointers and the page; one that springs back still does.
+        val left = !isActive
+        if (left) navigator.didStopUserGesture()
+        fun finish() {
+            val f = follower
+            if (!left && f != null && isPopped) {
+                endDragBack(f.velocity)
+                return
+            }
+            finishDragBack()
+            if (!left) navigator.didStopUserGesture()
+        }
+        if (settled == null) finish() else settled.invokeOnCompletion { finish() }
     }
 
     private fun finishDragBack() {
@@ -250,7 +283,6 @@ abstract class DragBackRoute<T> : Route<T>() {
         isDragBackActive = false
         dragBackOverdrag = 0.0
         didEndDragBack()
-        navigator.didStopUserGesture()
     }
 
     override fun dispose() {

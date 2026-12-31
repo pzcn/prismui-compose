@@ -28,6 +28,7 @@ fun DataPage() {
         ProportionBar(listOf(ProportionSegment(1, cs.primary), ProportionSegment(0, cs.tertiary), ProportionSegment(3, cs.secondary)))
         Text("Line chart")
         LineChart(chartValues, 0, 30, 10.0, cs.primary, 0.9, Modifier.fillMaxWidth().height(120.dp).exactSizeDp(heightDp = 120f))
+        LineChartMonotone(chartValues, 0, 30, 10.0, cs.tertiary, Modifier.fillMaxWidth().height(80.dp).exactSizeDp(heightDp = 80f))
         LineChart(listOf(0.0, 0.0, 1.0, 0.0, 0.0), 0, 20, 10.0, cs.error, 0.5, Modifier.fillMaxWidth().height(80.dp).exactSizeDp(heightDp = 80f))
         Text("Table")
         androidx.compose.foundation.layout.BoxWithConstraints {

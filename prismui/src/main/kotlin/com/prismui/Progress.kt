@@ -117,6 +117,18 @@ private const val TRACK_INK = 0.2f
 private const val ARC_LOOP = 3200L
 private const val RELAY_LOOP = 1200L
 
+object ActivityIndicatorDefaults {
+    const val pageLoop: Long = RELAY_LOOP
+}
+
+/** Drives [ActivityIndicator] (page mode) during a pull-to-refresh gesture. */
+@androidx.compose.runtime.Immutable
+data class RefreshIndicatorMotion(
+    val motion: DoubleAnimation,
+    /** Non-null (0..1) while pulling before commit; null once refreshing. */
+    val pull: Float? = null,
+)
+
 /** A spinning arc; [page] draws three hopping shapes instead, for a page's load. */
 @Composable
 fun ActivityIndicator(
@@ -125,12 +137,13 @@ fun ActivityIndicator(
     color: Color? = null,
     semanticLabel: String? = null,
     page: Boolean = false,
+    refresh: RefreshIndicatorMotion? = null,
 ) {
     val loop = if (page) RELAY_LOOP else ARC_LOOP
     val initial = remember { ((System.nanoTime() - activityClockStart) / 1000 % (loop * 1000)).toDouble() / (loop * 1000) }
-    val progress = rememberRepeating(loop, initial)
+    val progress = if (refresh == null) rememberRepeating(loop, initial) else null
     val still = LocalDisableAnimations.current
-    val start = remember { progress.value }
+    val start = remember { progress?.value ?: 0.0 }
     var riseDone by remember { mutableStateOf(still) }
     val c = color ?: Theme.colorScheme.primary
     val presence = LocalActivityPresence.current
@@ -138,15 +151,21 @@ fun ActivityIndicator(
     if (page) {
         val dim = EmptyIllustrationDefaults.dimension() * 0.8f
         Canvas(modifier.size(dim.dp).then(sem)) {
-            val rise = if (riseDone) 1.0 else {
-                val elapsed = ((progress.value - start) % 1 + 1) % 1 * loop
-                if (elapsed >= 240) { riseDone = true; 1.0 } else Curves.easeOutCubic.transform(elapsed / 240)
+            val t = refresh?.motion?.value ?: progress!!.value
+            val pulling = refresh?.pull != null
+            val rise = when {
+                refresh != null -> (refresh.pull ?: 1f).toDouble()
+                riseDone -> 1.0
+                else -> {
+                    val elapsed = ((t - start) % 1 + 1) % 1 * loop
+                    if (elapsed >= 240) { riseDone = true; 1.0 } else Curves.easeOutCubic.transform(elapsed / 240)
+                }
             }
-            drawRelay(progress.value, min(rise, presence?.value ?: 1.0), c, still)
+            drawRelay(t, rise, pulling, presence?.value ?: 1.0, c, still)
         }
     } else {
         val side = size ?: LocalIconTheme.current.size ?: Glyph.SIZE
-        Canvas(modifier.size(side.dp).then(sem)) { drawArcIndicator(progress.value, c, still) }
+        Canvas(modifier.size(side.dp).then(sem)) { drawArcIndicator(progress!!.value, c, still) }
     }
 }
 
@@ -203,28 +222,46 @@ private val relayShapes by lazy {
 
 private val hopCurve = Cubic(0.3, 0, 0.3, 1)
 
-private fun DrawScope.drawRelay(t: Double, k: Double, color: Color, still: Boolean) {
+private const val RELAY_STAGGER = 1.0 / 6.0
+private const val RELAY_HOP_SHARE = 0.5
+private const val RELAY_GROUND_Y = 41f
+private const val RELAY_SHAPE_Y = 6f
+
+private fun DrawScope.drawRelay(
+    t: Double,
+    rise: Double,
+    pulling: Boolean,
+    presence: Double,
+    color: Color,
+    still: Boolean,
+) {
+    val k = min(if (pulling) 1.0 else rise, presence)
     if (min(size.width, size.height) <= 0 || k <= 0) return
     val fade = min(k * 3, 1.0).toFloat()
     fun height(phase: Double): Double = when {
-        phase >= 0.5 -> 0.0
-        phase < 0.25 -> hopCurve.transform(phase / 0.25)
-        else -> 1 - hopCurve.transform(phase / 0.25 - 1)
+        phase >= RELAY_HOP_SHARE -> 0.0
+        phase < RELAY_HOP_SHARE / 2 -> hopCurve.transform(phase / (RELAY_HOP_SHARE / 2))
+        else -> 1 - hopCurve.transform(phase / (RELAY_HOP_SHARE / 2) - 1)
     }
     val scale = (min(size.width, size.height) / 160f * k).toFloat()
     translate(size.width / 2, size.height / 2) {
         scale(scale, scale, Offset.Zero) {
             for (i in relayShapes.indices) {
                 val x = (i - 1) * 52f
-                val phase = ((t - i / 6.0) % 1 + 1) % 1
+                val phase = if (pulling) t * 2 * RELAY_HOP_SHARE else ((t - i * RELAY_STAGGER) % 1 + 1) % 1
+                val amount = if (pulling) {
+                    kotlin.math.sqrt(((rise - i * RELAY_STAGGER) / (1 - 2 * RELAY_STAGGER)).coerceIn(0.0, 1.0)).toFloat()
+                } else 1f
+                if (amount == 0f) continue
                 drawPath(
-                    roundedSuperellipsePath(Rect(x - 22f, 41f - 3f, x + 22f, 41f + 3f), CornerRadii.all(3f)),
-                    color.copy(alpha = color.alpha * 0.4f * fade),
+                    roundedSuperellipsePath(Rect(x - 22f, RELAY_GROUND_Y - 3f, x + 22f, RELAY_GROUND_Y + 3f), CornerRadii.all(3f)),
+                    color.copy(alpha = color.alpha * 0.4f * fade * amount),
                 )
                 val breath = 0.5 - 0.5 * cos(phase * 2 * PI)
-                val a = color.alpha * fade * (if (still) (0.4 + 0.6 * breath).toFloat() else 1f)
-                translate(x, 6f - (if (still) 0f else (height(phase) * 30).toFloat())) {
-                    scale(20f, 20f, Offset.Zero) { drawPath(relayShapes[i], color.copy(alpha = a)) }
+                val a = color.alpha * fade * amount * (if (still) (0.4 + 0.6 * breath).toFloat() else 1f)
+                val y = if (pulling) RELAY_GROUND_Y + (RELAY_SHAPE_Y - RELAY_GROUND_Y) * amount else RELAY_SHAPE_Y
+                translate(x, y - (if (still) 0f else (height(phase) * 30).toFloat())) {
+                    scale(20f * amount, 20f * amount, Offset.Zero) { drawPath(relayShapes[i], color.copy(alpha = a)) }
                 }
             }
         }

@@ -33,35 +33,39 @@ fun InfoHeader(
     info: Info,
     modifier: Modifier = Modifier,
     padding: EdgeInsets? = null,
-    space: Float? = null,
-    actions: List<@Composable () -> Unit> = emptyList(),
+    actions: List<IconButtonData> = emptyList(),
 ) {
-    val actionInset = 8f.mAp()
-    var next = padding ?: EdgeInsets.all(16f.mAp())
-    if (actions.isNotEmpty()) next = next - EdgeInsets.symmetric(vertical = actionInset)
-    val lineHeight = rememberMeasure().cardHeaderHeight
-    val rowHeight = if (info.glyph == null) lineHeight else max(lineHeight, LocalIconTheme.current.size ?: Glyph.SIZE)
-    Row(
-        modifier.padding(next.toPadding()),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
+    val insets = ListInsets.current
+    val inner = insets.margin + insets.leading
+    val vertical = 16f.mAp()
+    val glyphInk = if (info.glyph == null) 0f else listLeadingGlyphInkInset * (LocalIconTheme.current.size ?: Glyph.SIZE) / Glyph.SIZE
+    val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
+    val pagePadding = EdgeInsets(
+        left = if (rtl) inner else inner - glyphInk,
+        top = vertical,
+        right = if (rtl) inner - glyphInk else inner,
+        bottom = vertical,
+    )
+    HeaderWithActions(
+        padding = padding ?: pagePadding,
+        actions = actions,
+        gap = 8f,
+        modifier = modifier,
     ) {
-        Row(Modifier.weight(1f, fill = false), verticalAlignment = Alignment.CenterVertically) {
-            if (info.glyph != null) {
-                GlyphIcon(info.glyph, color = Theme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.width(12.dp))
+        Row(
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(Modifier.weight(1f, fill = false), verticalAlignment = Alignment.CenterVertically) {
+                if (info.glyph != null) {
+                    GlyphIcon(info.glyph, color = Theme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.width(infoHeaderGlyphGap.dp))
+                }
+                Box(Modifier.weight(1f, fill = false)) {
+                    TooltipText(info.label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = cardHeaderStyle)
+                }
             }
-            Box(Modifier.weight(1f, fill = false)) {
-                TooltipText(info.label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = cardHeaderStyle)
-            }
-        }
-        Spacer(Modifier.width(8.dp))
-        if (actions.isNotEmpty()) {
-            Row(
-                Modifier.height((rowHeight + actionInset * 2).dp),
-                horizontalArrangement = Arrangement.spacedBy((space ?: appBarActionSpace).dp, Alignment.End),
-                verticalAlignment = Alignment.CenterVertically,
-            ) { actions.forEach { it() } }
+            if (actions.isEmpty()) Spacer(Modifier.width(8.dp))
         }
     }
 }
@@ -70,28 +74,11 @@ const val commonCardIconSize = 20f
 
 /** A pressable card or grouped row, highlighted as iOS 27 highlights a list cell. */
 object Card {
-    private val minimumSize = Size(64f, 40f)
+    val minimumSize = Size(64f, 40f)
     private const val MINIMUM_TAP_TARGET = 48f
 
-    /** The smallest a card draws, which a compact visual density shrinks. */
-    fun minimumOf(theme: ThemeData): BoxConstraints =
-        theme.visualDensity.effectiveConstraints(BoxConstraints(minWidth = minimumSize.width, minHeight = minimumSize.height))
-
-    /** [padding] as a card lays it out: density can shorten it, never narrow it. */
-    fun paddingOf(theme: ThemeData, padding: EdgeInsets): EdgeInsets {
-        val adj = theme.visualDensity.baseSizeAdjustment
-        val dx = max(0f, adj.x)
-        return EdgeInsets(
-            max(0f, padding.left + dx), max(0f, padding.top + adj.y),
-            max(0f, padding.right + dx), max(0f, padding.bottom + adj.y),
-        )
-    }
-
-    fun tapTargetOf(theme: ThemeData): Size {
-        if (theme.tapTargetSize != TapTargetSize.Padded) return Size.Zero
-        val adj = theme.visualDensity.baseSizeAdjustment
-        return Size(MINIMUM_TAP_TARGET + adj.x, MINIMUM_TAP_TARGET + adj.y)
-    }
+    fun tapTargetOf(theme: ThemeData): Size =
+        if (theme.tapTargetSize == TapTargetSize.Padded) Size(MINIMUM_TAP_TARGET, MINIMUM_TAP_TARGET) else Size.Zero
 
     /** The least a card takes up, whatever it draws. */
     @Composable
@@ -137,8 +124,8 @@ fun Card(
             modifier = if (enterAnimated) Modifier else modifier,
             inkColor = if (filled) text else null,
             ringColor = if (isError) cs.error else null,
-            padding = Card.paddingOf(theme, padding ?: EdgeInsets.Zero),
-            minimum = Card.minimumOf(theme),
+            padding = padding ?: EdgeInsets.Zero,
+            minimum = BoxConstraints(minWidth = Card.minimumSize.width, minHeight = Card.minimumSize.height),
             tapTarget = Card.tapTargetOf(theme),
             onPressed = onPressed,
             inert = inert,

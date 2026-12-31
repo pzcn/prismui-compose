@@ -1,6 +1,12 @@
 package com.prismui
 
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 
 import android.app.Activity
 import android.provider.Settings
@@ -113,6 +119,8 @@ fun PrismApp(
     val scaled = Density(density.density, factor)
 
     val nav = navigatorState ?: rememberNavigatorState { CardRoute<Any?>(home) }
+    val editingTextTracker = remember { EditingTextTracker() }
+    val focusMovedByKey = remember { androidx.compose.runtime.mutableStateOf(false) }
 
     // Flutter on Android takes the platform's touch slop through its gesture settings, as Compose does.
     CompositionLocalProvider(
@@ -121,6 +129,8 @@ fun PrismApp(
         LocalUiLocalizations provides localizations,
         LocalEmojiFont provides emojiFont?.let { EmojiFontData(it.first, it.second) },
         LocalLiquidGlass provides LiquidGlassScopeData(liquidGlass != null, liquidGlass ?: LiquidGlassQuality.Ultra),
+        LocalEditingTextTracker provides editingTextTracker,
+        LocalFocusMovedByKey provides focusMovedByKey.value,
     ) {
         ThemeCrossFade(data) { shown ->
             Theme(shown) {
@@ -138,7 +148,24 @@ fun PrismApp(
                     ) {
                         val navigator: @Composable () -> Unit = { RemoteFocusAdapter(remoteFocus, floatingKeyboard) { Overlay { Navigator(nav) } } }
                         androidx.compose.foundation.layout.Box(
-                            androidx.compose.ui.Modifier.onGloballyPositioned { menu.coordinates = it },
+                            androidx.compose.ui.Modifier
+                                .onGloballyPositioned { menu.coordinates = it }
+                                .onPreviewKeyEvent { e ->
+                                    if (e.type == KeyEventType.KeyDown && shouldSetFocusMovedByKey(e.key, editingTextTracker.isEditing)) {
+                                        focusMovedByKey.value = true
+                                    }
+                                    false
+                                }
+                                .pointerInput(Unit) {
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            val ev = awaitPointerEvent(PointerEventPass.Initial)
+                                            if (ev.changes.any { it.pressed && !it.previousPressed }) {
+                                                focusMovedByKey.value = false
+                                            }
+                                        }
+                                    }
+                                },
                         ) {
                             LoupeHost { LiquidGlassHost(enabled = liquidGlass != null) {
                                 BannerHost(stacked = stackedBanners, topInset = bannerTopInset) {

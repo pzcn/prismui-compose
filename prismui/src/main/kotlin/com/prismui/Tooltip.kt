@@ -156,20 +156,18 @@ private fun TooltipPopup(target: Rect, preferBelow: Boolean, controller: Animati
 
 @Composable
 private fun TooltipBox(message: String) {
-    val theme = Theme.data
-    val desktop = theme.platform == TargetPlatform.MacOS || theme.platform == TargetPlatform.Linux || theme.platform == TargetPlatform.Windows
-    val dark = theme.brightness == Brightness.Dark
+    val dark = Theme.data.brightness == Brightness.Dark
     val style = AppTextStyle.Subheadline.of().copy(
         color = if (dark) Colors.Black else Colors.White,
-        fontSize = (if (desktop) 12 else 14).sp,
+        fontSize = 14.sp,
     )
     val fill = if (dark) Color(0xE6FFFFFF) else Color(0xE6616161)
     val density = androidx.compose.ui.platform.LocalDensity.current.density
     Box(
         Modifier
-            .defaultMinSize(minHeight = (if (desktop) 24 else 32).dp)
+            .defaultMinSize(minHeight = 32.dp)
             .drawBehind { drawPath(AppShape.xs.getOuterPath(Rect(Offset.Zero, size), density), fill) }
-            .padding(horizontal = (if (desktop) 8 else 16).dp, vertical = 4.dp),
+            .padding(horizontal = 16.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center,
     ) {
         DefaultTextStyle(style) { Text(message, style = style) }

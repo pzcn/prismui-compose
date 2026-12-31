@@ -147,50 +147,12 @@ fun ConnectedButton(
     ) {
         ExactBox(
             Modifier
-                .focusRing(shape, standsOff = selected)
+                .focusRing(shape, standsOff = selected, fill = if (selected) cs.primary else null)
                 .shapeDecoration(shape, lerp(background, cs.primary, amount))
                 .clip(shape.asShape())
         ) {
             PressRegion(shape = shape, overlay = StateOverlay.hoverOverlay, onTap = onTap, excludeFromSemantics = true) {
                 content(if (selected) cs.onPrimary else cs.onSurfaceVariant)
-            }
-        }
-    }
-}
-
-/** Connected buttons carrying a label each and sharing the width, to switch views. */
-@Composable
-fun <T> ConnectedButtonBar(
-    segments: List<Pair<T, String>>,
-    value: T,
-    onChanged: (T) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val background = raisedSurfaceLevel.colorOf(Theme.colorScheme)
-    val style = AppTextStyle.Subheadline.of(emphasized = true)
-    ConnectedButtonGroup(
-        modifier,
-        stretch = true,
-        weights = List(segments.size) { 1f },
-        fixedHeight = viewSwitcherHeight,
-    ) {
-        segments.forEachIndexed { index, (option, label) ->
-            ConnectedButton(
-                selected = option == value,
-                first = index == 0,
-                last = index == segments.size - 1,
-                outer = viewSwitcherHeight / 2,
-                inner = 10f,
-                background = background,
-                semanticLabel = label,
-                onTap = { if (option != value) onChanged(option) },
-                modifier = Modifier.fillMaxHeight(),
-            ) { fg ->
-                ExactAlign {
-                    Padded(EdgeInsets(8f, 0f, 8f, 0f)) {
-                        Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = style.copy(color = fg))
-                    }
-                }
             }
         }
     }

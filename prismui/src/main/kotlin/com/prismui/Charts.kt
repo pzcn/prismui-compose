@@ -98,8 +98,9 @@ fun LineChart(
     capacity: Int,
     minScale: Double,
     color: Color,
-    baselineRatio: Double,
+    baselineRatio: Double = 1.0,
     modifier: Modifier = Modifier,
+    monotone: Boolean = false,
 ) {
     require(capacity > 1)
     require(minScale > 0)
@@ -124,15 +125,37 @@ fun LineChart(
     Canvas(modifier.fillMaxSize().graphicsLayer()) {
         val stroke = 2f * density
         val step = size.width / (capacity - 1)
-        val baseline = size.height * baselineRatio.toFloat()
-        val heights = series.heights
+        val baseline = size.height * (if (monotone) 1f else baselineRatio.toFloat())
+        val rawHeights = series.heights
+        val firstX = size.width - (rawHeights.size - 1) * step
+        if (monotone) {
+            if (size.width <= 0f || size.height <= stroke) return@Canvas
+            val top = rawHeights.fold(minScale) { acc, v -> max(acc, v) }
+            val points = List(rawHeights.size) { i ->
+                Offset(
+                    size.width - (rawHeights.size - 1 - i) * step,
+                    baseline - (rawHeights[i] / top).toFloat() * (baseline - stroke),
+                )
+            }
+            val line = monotonePath(points)
+            val area = Path().apply {
+                addPath(line)
+                lineTo(size.width, size.height)
+                lineTo(firstX, size.height)
+                close()
+            }
+            clipRect {
+                drawPath(area, color.copy(alpha = color.alpha * 0.14f))
+                drawPath(line, color, style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            }
+            return@Canvas
+        }
+        val heights = rawHeights
         val slopes = ChartSeries.slopesOf(heights)
-        val firstX = size.width - (heights.size - 1) * step
         // Built in logical px like Flutter, so the curve keeps its shape.
         var x = firstX
         var y = -heights[0].toFloat()
         val curve = Path().apply { moveTo(x, y) }
-        var minY = y
         for (i in 1 until heights.size) {
             val nextX = x + step
             val nextY = -heights[i].toFloat()
@@ -144,7 +167,7 @@ fun LineChart(
             x = nextX
             y = nextY
         }
-        minY = curve.getBounds().top
+        val minY = curve.getBounds().top
         val top = max(minScale.toFloat(), -minY)
         val yScale = (baseline - stroke) / top
         val m = Matrix().apply {
@@ -163,6 +186,81 @@ fun LineChart(
             drawPath(curve, color, style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
     }
+}
+
+/** A [LineChart] drawn as a monotone cubic spline over the full height. */
+@Composable
+fun LineChartMonotone(
+    values: List<Double>,
+    revision: Int,
+    capacity: Int,
+    minScale: Double,
+    color: Color,
+    modifier: Modifier = Modifier,
+) = LineChart(values, revision, capacity, minScale, color, baselineRatio = 1.0, modifier = modifier, monotone = true)
+
+/** Monotone cubic spline through [points] (Fritsch-Carlson), never overshooting adjacent samples. */
+fun monotonePath(points: List<Offset>): Path {
+    val path = Path()
+    val m = points.size
+    if (m == 0) return path
+    path.moveTo(points.first().x, points.first().y)
+    if (m == 1) return path
+    if (m == 2) {
+        path.lineTo(points[1].x, points[1].y)
+        return path
+    }
+
+    val h = FloatArray(m - 1)
+    val d = FloatArray(m - 1)
+    for (i in 0 until m - 1) {
+        val dx = points[i + 1].x - points[i].x
+        h[i] = dx
+        d[i] = if (kotlin.math.abs(dx) < 1e-6f) 0f else (points[i + 1].y - points[i].y) / dx
+    }
+
+    val t = FloatArray(m)
+    for (i in 1 until m - 1) {
+        if (d[i - 1] * d[i] <= 0f) {
+            t[i] = 0f
+        } else {
+            val w1 = 2 * h[i] + h[i - 1]
+            val w2 = h[i] + 2 * h[i - 1]
+            // Match the horizontal endpoint tangent as a neighbouring segment collapses.
+            val weight = 2 * min(h[i - 1], h[i]) / (h[i - 1] + h[i])
+            t[i] = weight * (w1 + w2) / (w1 / d[i - 1] + w2 / d[i])
+        }
+    }
+
+    for (i in 0 until m - 1) {
+        if (kotlin.math.abs(d[i]) < 1e-9f || h[i] <= 1e-6f) {
+            t[i] = 0f
+            t[i + 1] = 0f
+        } else {
+            val alpha = t[i] / d[i]
+            val beta = t[i + 1] / d[i]
+            val sumSq = alpha * alpha + beta * beta
+            if (sumSq > 9f) {
+                val tau = 3f / kotlin.math.sqrt(sumSq)
+                t[i] = tau * alpha * d[i]
+                t[i + 1] = tau * beta * d[i]
+            }
+        }
+    }
+
+    for (i in 0 until m - 1) {
+        val dx = h[i]
+        if (dx <= 1e-6f) {
+            path.lineTo(points[i + 1].x, points[i + 1].y)
+            continue
+        }
+        val minY = min(points[i].y, points[i + 1].y)
+        val maxY = max(points[i].y, points[i + 1].y)
+        val c1y = (points[i].y + t[i] * dx / 3f).coerceIn(minY, maxY)
+        val c2y = (points[i + 1].y - t[i + 1] * dx / 3f).coerceIn(minY, maxY)
+        path.cubicTo(points[i].x + dx / 3f, c1y, points[i + 1].x - dx / 3f, c2y, points[i + 1].x, points[i + 1].y)
+    }
+    return path
 }
 
 private class ChartSeries private constructor(val values: List<Double>) {

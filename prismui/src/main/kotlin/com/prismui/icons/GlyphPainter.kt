@@ -135,6 +135,41 @@ fun GlyphIcon(
     size: Float? = null,
     color: Color? = null,
 ) {
+    val leadingSlot = com.prismui.LocalListLeadingFitSlot.current
+    val leadingStyle = if (leadingSlot != null && !leadingSlot.reported) com.prismui.LocalListLeadingStyle.current else null
+    if (leadingStyle != null && color == null && fill == null && size == null) {
+        val toneOf = leadingStyle.toneOf
+        if (toneOf != null) {
+            com.prismui.GlyphBadge(glyph = glyph, tone = toneOf(glyph), modifier = modifier)
+            return
+        }
+        if (leadingStyle.useItemIcon && LocalIconTheme.current.fill == 0f) {
+            val lineSide = 22f
+            com.prismui.ReportListLeadingFit(
+                com.prismui.ListLeadingFit.lineIcon(com.prismui.listLeadingGlyphInkInset * lineSide / Glyph.SIZE),
+            )
+            GlyphIconRaw(glyph, modifier, fill = 0f, size = lineSide, color = null)
+            return
+        }
+    }
+    val theme = LocalIconTheme.current
+    val side = size ?: theme.size ?: Glyph.SIZE
+    if (leadingSlot != null && !leadingSlot.reported) {
+        com.prismui.ReportListLeadingFit(
+            com.prismui.ListLeadingFit.ink(com.prismui.listLeadingGlyphInkInset * side / Glyph.SIZE),
+        )
+    }
+    GlyphIconRaw(glyph, modifier, fill = fill, size = size, color = color)
+}
+
+@Composable
+private fun GlyphIconRaw(
+    glyph: Glyph,
+    modifier: Modifier = Modifier,
+    fill: Float? = null,
+    size: Float? = null,
+    color: Color? = null,
+) {
     val theme = LocalIconTheme.current
     val c = color ?: theme.color ?: Color.Black
     val opacity = theme.opacity ?: 1f

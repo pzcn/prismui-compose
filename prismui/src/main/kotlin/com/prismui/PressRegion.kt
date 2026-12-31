@@ -67,7 +67,8 @@ fun PressRegion(
     modifier: Modifier = Modifier,
     onTap: (() -> Unit)? = null,
     onHover: ((Boolean) -> Unit)? = null,
-    onPressedChanged: ((Boolean) -> Unit)? = null,
+    /** Hears whether a press is down, as long as [overlay] would show it. A region removed while pressed reports the release as the tree unmounts it. */
+    onPressChange: ((Boolean) -> Unit)? = null,
     onFocusChange: ((Boolean) -> Unit)? = null,
     shape: ShapeBorder? = null,
     fill: Color? = null,
@@ -75,23 +76,32 @@ fun PressRegion(
     hoverColor: Color? = null,
     canRequestFocus: Boolean = true,
     excludeFromSemantics: Boolean = false,
-    enableFeedback: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val enabled = onTap != null
     var states by remember { mutableStateOf(emptySet<WidgetState>()) }
     val view = LocalView.current
     val currentOnTap by rememberUpdatedState(onTap)
-    val currentOnPressed by rememberUpdatedState(onPressedChanged)
+    val currentOnPressChange by rememberUpdatedState(onPressChange)
     val currentOnHover by rememberUpdatedState(onHover)
     val brightness = Theme.brightness
     val density = LocalDensity.current.density
     val inputMode = LocalInputModeManager.current
 
-    fun set(s: WidgetState, on: Boolean) { states = if (on) states + s else states - s }
-    fun setPressed(p: Boolean) { set(WidgetState.Pressed, p); currentOnPressed?.invoke(p) }
+    fun set(s: WidgetState, on: Boolean) {
+        val next = if (on) states + s else states - s
+        if (next == states) return
+        states = next
+        if (s == WidgetState.Pressed) currentOnPressChange?.invoke(on)
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            if (WidgetState.Pressed in states) currentOnPressChange?.invoke(false)
+        }
+    }
+    fun setPressed(p: Boolean) = set(WidgetState.Pressed, p)
     fun activate() {
-        if (enableFeedback) view.playSoundEffect(SoundEffectConstants.CLICK)
+        view.playSoundEffect(SoundEffectConstants.CLICK)
         currentOnTap?.invoke()
     }
 

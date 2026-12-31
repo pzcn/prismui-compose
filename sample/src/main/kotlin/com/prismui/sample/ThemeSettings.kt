@@ -255,15 +255,6 @@ private fun LiquidGlassItem() {
     ) { s.liquidGlass = it }
 }
 
-@Composable
-private fun ResetButton(onPressed: () -> Unit) {
-    TonalButtonTheme(size = TonalButtonSize.Section) {
-        ElasticPress {
-            IconButton(tooltip = "Reset", onPressed = onPressed, icon = { GlyphIcon(AppGlyphs.reset) })
-        }
-    }
-}
-
 /** dialogs.showMessage: a destructive confirmation, true when confirmed. */
 private fun confirm(nav: com.prismui.navigation.NavigatorState, cs: ColorScheme, message: String, confirmText: String, then: () -> Unit) {
     val result = showFloatingDialog<Boolean>(nav, cs) {
@@ -309,9 +300,13 @@ private fun PrimaryColorItem() {
     FlutterColumn(stretch = true) {
         InfoHeader(
             Info("Theme color", AppGlyphs.palette),
-            actions = if (s.isDefaultColors) emptyList() else listOf({
-                ResetButton { confirm(nav, cs, "Are you sure you want to reset?", "Reset") { s.resetColors() } }
-            }),
+            actions = if (s.isDefaultColors) emptyList() else listOf(
+                IconButtonData(
+                    glyph = AppGlyphs.reset,
+                    tooltip = "Reset",
+                    onPressed = { confirm(nav, cs, "Are you sure you want to reset?", "Reset") { s.resetColors() } },
+                ),
+            ),
         )
         Padded(ListInsets.current.page(top = infoSectionContentGap)) {
             FlutterColumn(spacing = 8f, stretch = true) {
@@ -566,7 +561,9 @@ private fun TextScaleItem() {
     FlutterColumn(stretch = true) {
         InfoHeader(
             Info("Text scaling", AppGlyphs.textSize),
-            actions = if (s.textScaleEnabled && s.textScale != 1f) listOf({ ResetButton { draft = null; s.textScale = 1f } }) else emptyList(),
+            actions = if (s.textScaleEnabled && s.textScale != 1f) listOf(
+                IconButtonData(glyph = AppGlyphs.reset, tooltip = "Reset", onPressed = { draft = null; s.textScale = 1f }),
+            ) else emptyList(),
         )
         Padded(ListInsets.current.page(top = infoSectionContentGap)) {
             FlutterColumn(spacing = 8f, stretch = true) {

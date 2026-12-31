@@ -79,6 +79,17 @@ class RouteSizes internal constructor() {
         if (size != null && size.width.isFinite() && size.height.isFinite()) lastValid = size
         return lastValid
     }
+
+    /** The measured destination height (dp) while a transition is running, or null at rest. */
+    internal fun destinationHeightDp(density: Float): Double? {
+        val nav = navigator ?: return null
+        val list = nav.visibleEntries.map { it.route }.filter { sizes.containsKey(it) }
+        val top = list.lastOrNull() ?: return null
+        val moving = top.animation.status.isAnimating || (top as? CardRoute<*>)?.isDragBackActive == true
+        if (!moving) return null
+        val target = sizes[top] ?: return null
+        return if (target.height.isFinite() && density > 0f) (target.height / density).toDouble() else null
+    }
 }
 
 private val LocalRouteSizes = compositionLocalOf<RouteSizes?> { null }
@@ -91,6 +102,13 @@ private val LocalRouteSizes = compositionLocalOf<RouteSizes?> { null }
 @Composable
 fun NavigatorResizable(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val sizes = remember { RouteSizes() }
+    val departure = LocalKeyboardDeparture.current
+    val density = androidx.compose.ui.platform.LocalDensity.current.density
+    DisposableEffect(departure, sizes, density) {
+        val getter: () -> Double? = { sizes.destinationHeightDp(density) }
+        departure?.track(getter)
+        onDispose { departure?.untrack(getter) }
+    }
     val policy = remember(sizes) {
         object : MeasurePolicy {
             override fun MeasureScope.measure(measurables: List<Measurable>, constraints: Constraints): MeasureResult {
@@ -219,25 +237,6 @@ fun PagedSheet(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
         else Box {
             NavigatorResizable { content() }
             Box(Modifier.matchParentSize(), contentAlignment = Alignment.TopCenter) { SheetDragHandle() }
-        }
-    }
-}
-
-/** Pushes [builder] into the sheet this is a page of, and opens a sheet for it anywhere else. */
-@Composable
-fun rememberShowInSheet(): (@Composable () -> Unit) -> CompletableDeferred<Any?> {
-    val pages = LocalSheetPagesNavigator.current
-    val inSheet = isSheetPage
-    val host = sheetNavigator
-    val cs = Theme.colorScheme
-    val mobile = isMobileView
-    return remember(pages, inSheet, host, cs, mobile) {
-        { builder ->
-            if (inSheet && pages != null) {
-                val route = PagedSheetRoute<Any?>(builder)
-                pages.push(route)
-                route.completer
-            } else host.showSheet(cs, mobile) { builder() }
         }
     }
 }

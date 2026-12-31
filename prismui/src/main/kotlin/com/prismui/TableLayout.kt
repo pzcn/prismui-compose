@@ -31,7 +31,6 @@ data class TableColumn(
     val width: Float? = null,
     val flex: Float = 0f,
     val end: Boolean = false,
-    val resizable: Boolean = true,
 ) {
     init { require((width == null) != (flex == 0f)) }
 }
@@ -71,7 +70,6 @@ fun resizedTableColumns(
         var rest = delta
         for (i in boundary + 1 until columns.size) {
             if (rest <= 0) break
-            if (!columns[i].resizable) continue
             val taken = rest.coerceIn(0f, (resized[i] - tableColumnMinWidth).coerceAtLeast(0f))
             resized[i] -= taken
             rest -= taken
@@ -144,7 +142,6 @@ fun TableColumnResizer(
     var edge = 0f
     for (b in 0 until columns.size - 1) {
         edge += widths[b]
-        if (!columns[b].resizable || !columns[b + 1].resizable) continue
         edges += b to edge
     }
     val exact = remember { ExactSize() }

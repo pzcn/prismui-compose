@@ -120,9 +120,7 @@ sealed class InputBorder {
 data class InputDecoration(
     val hint: (@Composable () -> Unit)? = null,
     val hintText: String? = null,
-    val hintStyle: TextStyle? = null,
     val hintMaxLines: Int? = null,
-    val helperText: String? = null,
     val error: (@Composable () -> Unit)? = null,
     val errorText: String? = null,
     val errorStyle: TextStyle? = null,
@@ -132,10 +130,8 @@ data class InputDecoration(
     val counterStyle: TextStyle? = null,
     val prefix: (@Composable () -> Unit)? = null,
     val prefixText: String? = null,
-    val prefixStyle: TextStyle? = null,
     val suffix: (@Composable () -> Unit)? = null,
     val suffixText: String? = null,
-    val suffixStyle: TextStyle? = null,
     val prefixIcon: (@Composable () -> Unit)? = null,
     val suffixIcon: (@Composable () -> Unit)? = null,
     val prefixIconConstraints: BoxConstraints? = null,
@@ -143,7 +139,6 @@ data class InputDecoration(
     /** Bounds the field along with its error and counter lines. */
     val constraints: BoxConstraints? = null,
     val contentPadding: EdgeInsets? = null,
-    val isDense: Boolean? = null,
     val isCollapsed: Boolean? = null,
     val filled: Boolean? = null,
     val fillColor: Color? = null,
@@ -158,8 +153,6 @@ data class InputDecoration(
 ) {
     fun applyDefaults(t: InputDecorationThemeData) = copy(
         contentPadding = contentPadding ?: t.contentPadding,
-        isDense = isDense ?: t.isDense,
-        isCollapsed = isCollapsed ?: t.isCollapsed,
         filled = filled ?: t.filled,
         fillColor = fillColor ?: t.fillColor,
         hoverColor = hoverColor ?: t.hoverColor,
@@ -172,16 +165,14 @@ data class InputDecoration(
     )
 
     companion object {
-        fun collapsed(hintText: String?, hintStyle: TextStyle? = null, filled: Boolean? = null, fillColor: Color? = null, border: InputBorder = InputBorder.None, enabled: Boolean = true) =
-            InputDecoration(hintText = hintText, hintStyle = hintStyle, filled = filled, fillColor = fillColor, border = border, contentPadding = EdgeInsets.Zero, isDense = false, isCollapsed = true, enabled = enabled)
+        fun collapsed(hintText: String?, filled: Boolean? = null, fillColor: Color? = null, border: InputBorder = InputBorder.None, enabled: Boolean = true) =
+            InputDecoration(hintText = hintText, filled = filled, fillColor = fillColor, border = border, contentPadding = EdgeInsets.Zero, isCollapsed = true, enabled = enabled)
     }
 }
 
 @Immutable
 data class InputDecorationThemeData(
     val contentPadding: EdgeInsets? = null,
-    val isDense: Boolean = false,
-    val isCollapsed: Boolean = false,
     val filled: Boolean = false,
     val fillColor: Color? = null,
     val hoverColor: Color? = null,
@@ -225,11 +216,10 @@ fun FilledInputTheme(
     )
 }
 
-private fun defaultPadding(collapsed: Boolean, outline: Boolean, filled: Boolean, dense: Boolean): EdgeInsets {
+private fun defaultPadding(collapsed: Boolean, outline: Boolean, filled: Boolean): EdgeInsets {
     if (collapsed) return EdgeInsets.Zero
-    if (outline) return EdgeInsets(12f, if (dense) 16f else 20f, 12f, if (dense) 8f else 12f)
-    val v = if (dense) 4f else 8f
-    return EdgeInsets.symmetric(horizontal = if (filled) 12f else 0f, vertical = v)
+    if (outline) return EdgeInsets(12f, 20f, 12f, 12f)
+    return EdgeInsets.symmetric(horizontal = if (filled) 12f else 0f, vertical = 8f)
 }
 
 /** Lays a field out inside its fill, border, icons and error and counter lines. */
@@ -276,12 +266,11 @@ fun InputDecorator(
     }
     val hasGap = !collapsed && (border.isOutline || filled)
     val inputGap = if (hasGap) INPUT_GAP else 0f
-    val padding = d.contentPadding ?: defaultPadding(collapsed, border.isOutline, filled, d.isDense == true)
-    val densityAdj = if (collapsed) 0f else Theme.data.visualDensity.baseSizeAdjustment.y
+    val padding = d.contentPadding ?: defaultPadding(collapsed, border.isOutline, filled)
     val align = textAlignVertical ?: (if (border.isOutline) 0f else -1f)
-    val vertical = padding.top + padding.bottom + densityAdj
-    val top = if (align == 0f) vertical / 2 else padding.top + densityAdj / 2
-    val bottom = if (align == 0f) vertical / 2 else padding.bottom + densityAdj / 2
+    val vertical = padding.top + padding.bottom
+    val top = if (align == 0f) vertical / 2 else padding.top
+    val bottom = if (align == 0f) vertical / 2 else padding.bottom
     val iconColor = if (!d.enabled) cs.onSurface.copy(alpha = 0.38f) else cs.onSurfaceVariant
 
     val shape = border.shape
@@ -290,7 +279,7 @@ fun InputDecorator(
     val hover = if (filled && isHovering && d.enabled) d.hoverColor ?: cs.onSurface.copy(alpha = 0.08f) else null
 
     val field: @Composable () -> Unit = {
-        val minH = if (collapsed || d.isDense == true || expands) 0f else MIN_FIELD_HEIGHT
+        val minH = if (collapsed || expands) 0f else MIN_FIELD_HEIGHT
         FieldRow(
             Modifier.drawBehind {
                 val rect = Rect(Offset.Zero, size)
@@ -332,7 +321,7 @@ private fun Modifier.constrainDp(c: BoxConstraints) = this.then(
 
 @Composable
 private fun InputIcon(constraints: BoxConstraints?, color: Color, icon: @Composable () -> Unit) {
-    val c = constraints ?: Theme.data.visualDensity.effectiveConstraints(BoxConstraints(minWidth = MIN_FIELD_HEIGHT, minHeight = MIN_FIELD_HEIGHT))
+    val c = constraints ?: BoxConstraints(minWidth = MIN_FIELD_HEIGHT, minHeight = MIN_FIELD_HEIGHT)
     // Center(widthFactor: 1, heightFactor: 1) → ConstrainedBox(c) → the icon.
     ExactAlign {
         ConstrainedBoxExact(c) { IconTheme(IconThemeData(color = color, size = 24f), icon) }
@@ -378,15 +367,15 @@ private fun DecoratedInput(d: InputDecoration, baseStyle: TextStyle?, textAlign:
     val style = AppTextStyle.Body.of().merge(baseStyle)
     val variant = style.copy(color = if (d.enabled) cs.onSurfaceVariant else cs.onSurface.copy(alpha = 0.38f))
     val hint: (@Composable () -> Unit)? = d.hint ?: d.hintText?.let { t ->
-        { Text(t, style = variant.merge(d.hintStyle), textAlign = textAlign, maxLines = d.hintMaxLines, overflow = TextOverflow.Ellipsis) }
+        { Text(t, style = variant, textAlign = textAlign, maxLines = d.hintMaxLines, overflow = TextOverflow.Ellipsis) }
     }
     val affixOpacity = animateTween(if (isEmpty) 0.0 else 1.0, BORDER_DURATION, Curves.fastOutSlowIn).value.toFloat()
     fun affix(w: (@Composable () -> Unit)?, text: String?, s: TextStyle): (@Composable () -> Unit)? {
         val c = w ?: text?.let { t -> { Text(t, style = s) } } ?: return null
         return { ExactBox(Modifier.graphicsLayer { alpha = affixOpacity }) { MergeTextStyle(s) { c() } } }
     }
-    val prefix = affix(d.prefix, d.prefixText, variant.merge(d.prefixStyle))
-    val suffix = affix(d.suffix, d.suffixText, variant.merge(d.suffixStyle))
+    val prefix = affix(d.prefix, d.prefixText, variant)
+    val suffix = affix(d.suffix, d.suffixText, variant)
     val hintAlpha = animateTween(if (isEmpty) 1.0 else 0.0, HINT_FADE).value.toFloat()
     val inner: @Composable () -> Unit = if (hint == null) ({ content?.invoke() }) else ({
         ExactBox(propagateMinConstraints = false) {
@@ -407,7 +396,6 @@ private fun subtextOf(d: InputDecoration, padding: EdgeInsets, inputGap: Float, 
     val helper: (@Composable () -> Unit)? = when {
         d.error != null -> ({ MergeTextStyle(errorStyle) { d.error.invoke() } })
         d.errorText != null -> ({ FadeIn { Text(d.errorText, style = errorStyle, textAlign = textAlign, overflow = TextOverflow.Ellipsis, maxLines = d.errorMaxLines) } })
-        d.helperText != null -> ({ Text(d.helperText, style = variant, textAlign = textAlign, overflow = TextOverflow.Ellipsis) })
         else -> null
     }
     val counter: (@Composable () -> Unit)? = d.counter ?: d.counterText?.takeIf { it.isNotEmpty() }?.let { t ->
@@ -521,6 +509,7 @@ fun TextField(
     readOnly: Boolean = false,
     autofocus: Boolean = false,
     obscureText: Boolean = false,
+    autocorrect: Boolean = true,
     maxLines: Int? = 1,
     minLines: Int? = null,
     expands: Boolean = false,
@@ -570,7 +559,26 @@ fun TextField(
 
     val lineLimits = if (maxLines == 1 && !expands) TextFieldLineLimits.SingleLine
     else TextFieldLineLimits.MultiLine(minHeightInLines = minLines ?: 1, maxHeightInLines = maxLines ?: Int.MAX_VALUE)
-    val transformation = if (maxLength != null && maxLength > 0) (inputTransformation?.then(InputTransformation.maxLength(maxLength)) ?: InputTransformation.maxLength(maxLength)) else inputTransformation
+    val maxLenTransform = remember(maxLength) {
+        if (maxLength != null && maxLength > 0) maxLengthInputTransformation(maxLength) else null
+    }
+    val transformation = if (maxLenTransform != null) (inputTransformation?.then(maxLenTransform) ?: maxLenTransform) else inputTransformation
+
+    val editingTracker = LocalEditingTextTracker.current
+    val keyboardDeparture = LocalKeyboardDeparture.current
+    val activelyEditing = focused && !readOnly && isEnabled
+    androidx.compose.runtime.DisposableEffect(activelyEditing, editingTracker, keyboardDeparture) {
+        if (activelyEditing) {
+            editingTracker?.enter()
+            keyboardDeparture?.onFocusChanged()
+        }
+        onDispose {
+            if (activelyEditing) {
+                editingTracker?.exit()
+                keyboardDeparture?.onFocusChanged()
+            }
+        }
+    }
 
     val chrome = Modifier.drawWithContent {
         drawContent()
@@ -647,7 +655,9 @@ fun TextField(
                         }
                         @Suppress("UNREACHABLE_CODE") false
                     }
-                    if (held == null && !focused) runCatching { focusRequester.requestFocus() }
+                    if (held == null && !focused) {
+                        val unused = runCatching { focusRequester.requestFocus() }
+                    }
                 }
             }
             .remoteFieldKeys(
@@ -698,7 +708,7 @@ fun TextField(
                 readOnly = readOnly,
                 inputTransformation = transformation,
                 textStyle = baseStyle.copy(textAlign = textAlign),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = imeAction, showKeyboardOnFocus = !remote || remoteKeyboard),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = imeAction, autoCorrectEnabled = false, showKeyboardOnFocus = !remote || remoteKeyboard),
                 onKeyboardAction = KeyboardActionHandler { onSubmitted?.invoke(state.text.toString()); it() },
                 onTextLayout = { layout = it(); layout?.let { r -> lineExact.record(r) } },
                 cursorBrush = SolidColor(Color.Transparent),
@@ -714,7 +724,7 @@ fun TextField(
                 readOnly = readOnly,
                 inputTransformation = transformation,
                 textStyle = baseStyle.copy(textAlign = textAlign),
-                keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction, showKeyboardOnFocus = !remote || remoteKeyboard),
+                keyboardOptions = KeyboardOptions(keyboardType = keyboardType, imeAction = imeAction, autoCorrectEnabled = autocorrect, showKeyboardOnFocus = !remote || remoteKeyboard),
                 onKeyboardAction = KeyboardActionHandler { onSubmitted?.invoke(state.text.toString()); it() },
                 lineLimits = lineLimits,
                 onTextLayout = { layout = it(); layout?.let { r -> lineExact.record(r) } },
@@ -802,6 +812,7 @@ fun TextFormField(
     keyboardType: KeyboardType = KeyboardType.Text,
     imeAction: ImeAction = ImeAction.Default,
     obscureText: Boolean = false,
+    autocorrect: Boolean = true,
     autofocus: Boolean = false,
     maxLines: Int? = 1,
     minLines: Int? = null,
@@ -826,6 +837,7 @@ fun TextFormField(
         keyboardType = keyboardType,
         imeAction = imeAction,
         obscureText = obscureText,
+        autocorrect = autocorrect,
         autofocus = autofocus,
         maxLines = maxLines,
         minLines = minLines,
@@ -860,6 +872,7 @@ fun SecretTextFormField(
         modifier = modifier,
         autofocus = autofocus,
         obscureText = obscure,
+        autocorrect = false,
         keyboardType = KeyboardType.Password,
         maxLines = if (obscure) 1 else maxLines,
         minLines = 1,

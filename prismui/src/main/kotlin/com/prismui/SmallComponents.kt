@@ -21,14 +21,13 @@ import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.roundToInt
 
-/** Filled buttons as small as they go: 8 aside, compact, no tap target margin. */
+/** Filled buttons as small as they go: 8 aside, no tap target margin. */
 @Composable
 fun MinFilledButtonTheme(content: @Composable () -> Unit) = MergeButtonTheme(
     ButtonThemeData(
         filled = ButtonStyle(
             padding = EdgeInsets(8f, 0f, 8f, 0f),
             tapTargetSize = TapTargetSize.ShrinkWrap,
-            visualDensity = VisualDensity.Compact,
         ),
     ),
     content,
@@ -40,12 +39,11 @@ object MinIconButtonTheme {
     @Composable
     private fun glyphSize() = 20f.ap()
 
-    /** What a button under this theme leaves beside its glyph. */
+    /** What a button under this theme leaves beside its glyph: the minimum size, or the padding once the glyph outgrows it. */
     @Composable
     fun edgeInset(): Float {
         val glyph = glyphSize()
-        val minimum = IconButtonDefaults.minimumSize + VisualDensity.Compact.baseSizeAdjustment.x
-        return (max(minimum, glyph + 2 * PADDING) - glyph) / 2
+        return (max(IconButtonDefaults.minimumSize, glyph + 2 * PADDING) - glyph) / 2
     }
 
     @Composable
@@ -53,7 +51,6 @@ object MinIconButtonTheme {
         ButtonThemeData(
             icon = ButtonStyle(
                 padding = EdgeInsets(PADDING, 0f, PADDING, 0f),
-                visualDensity = VisualDensity.Compact,
                 tapTargetSize = TapTargetSize.ShrinkWrap,
                 iconSize = glyphSize(),
             ),

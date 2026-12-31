@@ -210,9 +210,11 @@ open class CardRoute<T>(private val builder: @Composable () -> Unit) : DragBackR
 
     override fun didPop(result: T?): Boolean {
         val velocity = if (controller.isAnimating) controller.velocity else null
+        val dragged = isDragBackActive
         if (willHandlePopInternally) return super.didPop(result)
         completer.complete(result)
-        if (isDragBackActive) return true
+        onDragBackPop()
+        if (dragged) return true
         if (!controller.isDismissed) settleTo(0.0, velocity)
         return true
     }

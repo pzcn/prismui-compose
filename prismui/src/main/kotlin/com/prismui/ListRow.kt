@@ -34,9 +34,13 @@ fun ListRow(
     title: @Composable () -> Unit,
     modifier: Modifier = Modifier,
     leading: (@Composable () -> Unit)? = null,
+    useItemIcon: Boolean = false,
+    /** For a leading that a row's own press must not give way to. */
+    leadingIgnoresPointer: Boolean = false,
     subtitle: (@Composable () -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
     padding: EdgeInsets = EdgeInsets.symmetric(horizontal = 16f),
+    /** Between the title and the trailing; the leading declares its own gap to the title. */
     horizontalTitleGap: Float? = null,
     minVerticalPadding: Float? = null,
     minHeight: Float? = null,
@@ -53,16 +57,28 @@ fun ListRow(
     val buttonTheme = LocalButtonTheme.current
     // As ListTile does: an icon theme a slot sets must not recolor a button.
     val iconButtonColor = buttonTheme.icon?.foregroundColor?.invoke(emptySet()) ?: iconColor
-    val gap = horizontalTitleGap ?: 16f
+    val gap = horizontalTitleGap ?: listLeadingTitleGap
     val vPad = minVerticalPadding ?: if (subtitle == null) listRowVerticalPadding else listTwoLineRowVerticalPadding
     val minH = minHeight ?: listRowHeight
     val exact = remember { ExactSize() }
+    val leadingFitSlot = ListLeadingFitSlot()
+    val outerLeadingStyle = LocalListLeadingStyle.current
+    val effectiveLeadingStyle = ListLeadingStyleData(toneOf = outerLeadingStyle?.toneOf, useItemIcon = useItemIcon)
 
     IconTheme(IconThemeData(color = iconColor)) {
         ButtonTheme(ButtonThemeData(icon = ButtonStyle(foregroundColor = { iconButtonColor })).merge(buttonTheme)) {
             Layout(
                 content = {
-                    if (leading != null) ExactBox(propagateMinConstraints = false, tag = Slot.Leading) { DefaultTextStyle(sideStyle, content = leading) }
+                    if (leading != null) ExactBox(propagateMinConstraints = false, tag = Slot.Leading) {
+                        androidx.compose.runtime.CompositionLocalProvider(
+                            LocalListLeadingFitSlot provides leadingFitSlot,
+                            LocalListLeadingStyle provides effectiveLeadingStyle,
+                        ) {
+                            DefaultTextStyle(sideStyle) {
+                                if (leadingIgnoresPointer) ActivateBox(active = false, content = leading) else leading()
+                            }
+                        }
+                    }
                     ExactBox(propagateMinConstraints = false, tag = Slot.Title) { DefaultTextStyle(titleStyle, content = title) }
                     if (subtitle != null) ExactBox(propagateMinConstraints = false, tag = Slot.Subtitle) { DefaultTextStyle(subtitleStyle, content = subtitle) }
                     if (trailing != null) ExactBox(propagateMinConstraints = false, tag = Slot.Trailing) {
@@ -87,9 +103,10 @@ fun ListRow(
                 val titleM = m(Slot.Title)!!
                 val subtitleM = m(Slot.Subtitle)
                 val trailingM = m(Slot.Trailing)
-                fun leadingSlot(w: Float) = max(listLeadingSlotWidth, w)
+                val leadFit = leadingFitSlot.fit
+                fun titleStartFor(w: Float) = w - 2 * leadFit.ink + leadFit.titleGap
                 val lead = leadingM?.let { measure(it, side) }
-                val titleStart = if (lead == null) 0f else leadingSlot(lead.second.width) + gap
+                val titleStart = if (lead == null) 0f else titleStartFor(lead.second.width)
                 val trail = trailingM?.let { t ->
                     val available = width - titleStart
                     val share = max(0f, available - gap)
@@ -130,8 +147,7 @@ fun ListRow(
                     place(titleP.first, textX, titleY)
                     sub?.let { place(it.first, textX, titleY + titleHeight) }
                     lead?.let { (p, s) ->
-                        val inset = (leadingSlot(s.width) - s.width) / 2
-                        place(p, if (!rtl) inset else width - s.width - inset, sideY(s.height))
+                        place(p, if (!rtl) -leadFit.ink else width - s.width + leadFit.ink, sideY(s.height))
                     }
                     trail?.let { (p, s) -> place(p, if (!rtl) width - s.width else 0f, sideY(s.height)) }
                 }

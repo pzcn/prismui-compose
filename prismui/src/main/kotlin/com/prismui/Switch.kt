@@ -226,9 +226,12 @@ fun Switch(
         else lerp(cs.surfaceContainerHighest.copy(alpha = 0.12f), cs.onSurface.copy(alpha = 0.12f), on)
         val thumbColor = if (enabled) lerp(cs.outline, cs.onPrimary, on)
         else lerp(cs.onSurface.copy(alpha = 0.38f), cs.surface, on)
-        val shadows = if (lift > 0f) listOf(BoxShadow(cs.shadow.copy(alpha = 0.2f * lift), Offset(0f, 2f), 6f)) else emptyList()
-        val lens = glass && lift > 0f
-        val thumbFill = if (lens) thumbColor.copy(alpha = thumbColor.alpha * (1 - lift)) else lerp(thumbColor, Colors.White, lift)
+        val glassAmount = LensGlass.seen(lift)
+        val lens = glass && glassAmount > 0f
+        val shadows = if (lens) listOf(BoxShadow(cs.shadow.copy(alpha = 0.2f * glassAmount), Offset(0f, 2f), 6f))
+        else if (lift > 0f) listOf(BoxShadow(cs.shadow.copy(alpha = 0.2f * lift), Offset(0f, 2f), 6f))
+        else emptyList()
+        val thumbFill = if (lens) thumbColor.copy(alpha = thumbColor.alpha * (1 - glassAmount)) else lerp(thumbColor, Colors.White, lift)
 
         val trackPath = AppShape.full.getOuterPath(track, d)
         drawPath(trackPath, trackColor)
@@ -244,7 +247,7 @@ fun Switch(
         if (!lens) drawBoxShadows(AppShape.full, thumbRect, shadows)
         else drawLiquidGlass(
             pane, glassCtx, thumbRect, LiquidGlassShape.Corners(com.prismui.foundation.CornerRadii.all(thumbRect.minDimension / 2 / d)),
-            LiquidGlassStyle.lens(cs).scale(lift), shadows = shadows,
+            LiquidGlassStyle.lens(cs).scale(glassAmount), shadows = shadows,
             // The lens bends the track under it, drawn just before.
             under = { drawPath(trackPath, trackColor) },
         )

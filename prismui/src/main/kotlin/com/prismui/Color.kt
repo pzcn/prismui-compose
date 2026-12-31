@@ -71,33 +71,21 @@ fun seededColorScheme(
     }
     val m = MaterialDynamicColors
     val primaryColor = accent?.first ?: role(m.primary)
+    val onPrimary = accent?.second ?: role(m.onPrimary)
     return ColorScheme(
         brightness = brightness,
         primary = primaryColor,
-        onPrimary = accent?.second ?: role(m.onPrimary),
-        surfaceTint = primaryColor,
+        onPrimary = onPrimary,
+        glyphFills = glyphFills(source, scheme, primaryColor, onPrimary),
         primaryContainer = Color(container.get(if (dark) 30 else 90)),
         onPrimaryContainer = Color(container.get(if (dark) 90 else 30)),
         primaryFixed = role(m.primaryFixed),
-        primaryFixedDim = role(m.primaryFixedDim),
-        onPrimaryFixed = role(m.onPrimaryFixed),
-        onPrimaryFixedVariant = role(m.onPrimaryFixedVariant),
         secondary = role(m.secondary),
-        onSecondary = role(m.onSecondary),
         secondaryContainer = role(m.secondaryContainer),
         onSecondaryContainer = role(m.onSecondaryContainer),
-        secondaryFixed = role(m.secondaryFixed),
-        secondaryFixedDim = role(m.secondaryFixedDim),
-        onSecondaryFixed = role(m.onSecondaryFixed),
-        onSecondaryFixedVariant = role(m.onSecondaryFixedVariant),
         tertiary = role(m.tertiary),
-        onTertiary = role(m.onTertiary),
         tertiaryContainer = role(m.tertiaryContainer),
         onTertiaryContainer = role(m.onTertiaryContainer),
-        tertiaryFixed = role(m.tertiaryFixed),
-        tertiaryFixedDim = role(m.tertiaryFixedDim),
-        onTertiaryFixed = role(m.onTertiaryFixed),
-        onTertiaryFixedVariant = role(m.onTertiaryFixedVariant),
         error = role(m.error),
         onError = role(m.onError),
         errorContainer = role(m.errorContainer),
@@ -112,14 +100,112 @@ fun seededColorScheme(
         scrim = role(m.scrim),
         surface = neutral(m.surface, paperChroma),
         surfaceBright = neutral(m.surfaceBright, paperChroma),
-        surfaceDim = neutral(m.surfaceDim, SURFACE_CHROMA),
         surfaceContainerLowest = neutral(m.surfaceContainerLowest, SURFACE_CHROMA),
         surfaceContainerLow = neutral(m.surfaceContainerLow, SURFACE_CHROMA),
         surfaceContainer = neutral(m.surfaceContainer, SURFACE_CHROMA, DARK_CARD_TONE),
         surfaceContainerHigh = neutral(m.surfaceContainerHigh, SURFACE_CHROMA, DARK_BLOCK_TONE),
         surfaceContainerHighest = neutral(m.surfaceContainerHighest, SURFACE_CHROMA, DARK_INSET_TONE),
         outlineVariant = neutral(m.outlineVariant, 4.0),
+        statusFills = if (accent == null) {
+            StatusFills(
+                success = Color(successPalette.get(if (dark) 80 else 40)),
+                onSuccess = Color(successPalette.get(if (dark) 20 else 100)),
+                warning = Color(warningPalette.get(if (dark) 80 else 40)),
+                onWarning = Color(warningPalette.get(if (dark) 20 else 100)),
+                error = role(m.error),
+                onError = role(m.onError),
+            )
+        } else {
+            StatusFills.vivid(brightness)
+        },
     )
+}
+
+/** The color role a glyph badge takes its plate from. */
+enum class GlyphTone { Connection, Data, Settings, System }
+
+typealias GlyphFill = Pair<Color, Color>
+
+/** A plate and the ink on it for each [GlyphTone]. */
+@androidx.compose.runtime.Immutable
+class GlyphFills(fill: (GlyphTone) -> GlyphFill) {
+    private val fills: List<GlyphFill> = GlyphTone.entries.map(fill)
+
+    fun of(tone: GlyphTone): GlyphFill = fills[tone.ordinal]
+
+    override fun equals(other: Any?): Boolean = other is GlyphFills && other.fills == fills
+
+    override fun hashCode(): Int = fills.hashCode()
+
+    companion object {
+        fun lerp(a: GlyphFills, b: GlyphFills, t: Float): GlyphFills {
+            if (a === b) return a
+            return GlyphFills { tone ->
+                val (plate, ink) = a.of(tone)
+                val (toPlate, toInk) = b.of(tone)
+                androidx.compose.ui.graphics.lerp(plate, toPlate, t) to
+                    androidx.compose.ui.graphics.lerp(ink, toInk, t)
+            }
+        }
+    }
+}
+
+private fun positiveMod(value: Double, modulus: Double): Double {
+    val r = value % modulus
+    return if (r < 0.0) r + modulus else r
+}
+
+private fun glyphFills(
+    seed: Hct,
+    scheme: DynamicScheme,
+    primary: Color,
+    onPrimary: Color,
+): GlyphFills {
+    if (scheme.variant == Variant.Monochrome) {
+        val shift = ((seed.tone - 50.0) / 10.0).coerceIn(-2.0, 2.0)
+        fun shade(light: Double, dark: Double): GlyphFill =
+            Color(Hct.from(seed.hue, 6.0, (if (scheme.isDark) dark else light) + shift).toInt()) to
+                if (scheme.isDark) Colors.Black else Colors.White
+        return GlyphFills { tone ->
+            when (tone) {
+                GlyphTone.Connection -> shade(12.0, 95.0)
+                GlyphTone.Data -> shade(29.0, 82.0)
+                GlyphTone.Settings -> shade(45.0, 69.0)
+                GlyphTone.System -> shade(58.0, 56.0)
+            }
+        }
+    }
+
+    val main = Hct.fromInt(primary.toArgb())
+    val chroma = main.chroma.coerceIn(32.0, 100.0)
+    val inkTone = if (scheme.variant == Variant.TonalSpot) 20.0 else 10.0
+    fun fill(hue: Double, chroma: Double, tone: Double): GlyphFill =
+        Color(Hct.from(hue, chroma, tone).toInt()) to
+            if (onPrimary == Colors.White) onPrimary else Color(Hct.from(hue, chroma, inkTone).toInt())
+
+    fun rotated(offset: Double): GlyphFill {
+        val hue = positiveMod(seed.hue + offset, 360.0)
+        val error = scheme.errorPalette.hue
+        val distance = positiveMod(hue - error + 180.0, 360.0) - 180.0
+        val sign = if (offset < 0.0) -1.0 else if (offset > 0.0) 1.0 else 0.0
+        val safeHue = if (kotlin.math.abs(distance) < 35.0) positiveMod(error + sign * 45.0, 360.0) else hue
+        return fill(safeHue, chroma, main.tone)
+    }
+
+    // A near-gray primary needs a tone step to separate it from the neutral.
+    val neutralTone = if (main.chroma < 24.0) {
+        main.tone + (if (onPrimary == Colors.White) -14.0 else 14.0)
+    } else {
+        main.tone
+    }
+    return GlyphFills { tone ->
+        when (tone) {
+            GlyphTone.Connection -> primary to onPrimary
+            GlyphTone.Data -> rotated(108.0)
+            GlyphTone.Settings -> rotated(-60.0)
+            GlyphTone.System -> fill(seed.hue, min(chroma / 4.0, 12.0), neutralTone)
+        }
+    }
 }
 
 private fun accent(seedColor: Color, seed: Hct, dark: Boolean): Pair<Color, Color> {
@@ -169,6 +255,50 @@ private fun containerOf(p: TonalPalette) = TonalPalette.of(p.hue, min(p.chroma, 
 private val successContainerPalette by lazy { containerOf(successPalette) }
 private val warningContainerPalette by lazy { containerOf(warningPalette) }
 
+/** The solid fill of each status and the content on it, built as the scheme's [ColorStyle] builds its primary. */
+@androidx.compose.runtime.Immutable
+data class StatusFills(
+    val success: Color,
+    val onSuccess: Color,
+    val warning: Color,
+    val onWarning: Color,
+    val error: Color,
+    val onError: Color,
+) {
+    companion object {
+        fun vivid(brightness: Brightness): StatusFills =
+            if (brightness == Brightness.Dark) vividDarkFills else vividLightFills
+
+        fun lerp(a: StatusFills, b: StatusFills, t: Float): StatusFills = if (a === b) a else StatusFills(
+            success = androidx.compose.ui.graphics.lerp(a.success, b.success, t),
+            onSuccess = androidx.compose.ui.graphics.lerp(a.onSuccess, b.onSuccess, t),
+            warning = androidx.compose.ui.graphics.lerp(a.warning, b.warning, t),
+            onWarning = androidx.compose.ui.graphics.lerp(a.onWarning, b.onWarning, t),
+            error = androidx.compose.ui.graphics.lerp(a.error, b.error, t),
+            onError = androidx.compose.ui.graphics.lerp(a.onError, b.onError, t),
+        )
+    }
+}
+
+private fun vividFills(dark: Boolean): StatusFills {
+    fun of(seed: Int): Pair<Color, Color> = accent(Color(seed), Hct.fromInt(seed), dark)
+    // iOS 27's systemGreen, systemOrange and systemRed.
+    val (success, onSuccess) = of(0xFF34C759.toInt())
+    val (warning, onWarning) = of(0xFFFF8D28.toInt())
+    val (error, onError) = of(0xFFFF383C.toInt())
+    return StatusFills(
+        success = success,
+        onSuccess = onSuccess,
+        warning = warning,
+        onWarning = onWarning,
+        error = error,
+        onError = onError,
+    )
+}
+
+private val vividLightFills by lazy { vividFills(false) }
+private val vividDarkFills by lazy { vividFills(true) }
+
 object Colors {
     val Transparent = Color(0x00000000)
     val Black = Color(0xFF000000)
@@ -214,7 +344,6 @@ fun ColorScheme.toPureBlack(isPureBlack: Boolean): ColorScheme {
     fun lower(c: Color) = c.shiftTone(-shift)
     return copy(
         surface = Colors.Black,
-        surfaceDim = Colors.Black,
         surfaceContainerLowest = Colors.Black,
         surfaceContainerLow = lower(surfaceContainerLow),
         surfaceContainer = lower(surfaceContainer),
@@ -238,10 +367,14 @@ private fun ColorScheme.toneOf(p: TonalPalette, light: Int, dark: Int) =
     Color(p.get(if (brightness == Brightness.Dark) dark else light))
 
 val ColorScheme.success get() = toneOf(successPalette, 40, 80)
-val ColorScheme.onSuccess get() = toneOf(successPalette, 100, 20)
+val ColorScheme.successFill get() = statusFills.success
+val ColorScheme.onSuccessFill get() = statusFills.onSuccess
 val ColorScheme.successContainer get() = toneOf(successContainerPalette, 90, 30)
 val ColorScheme.onSuccessContainer get() = toneOf(successPalette, 30, 90)
 val ColorScheme.warning get() = toneOf(warningPalette, 40, 80)
-val ColorScheme.onWarning get() = toneOf(warningPalette, 100, 20)
+val ColorScheme.warningFill get() = statusFills.warning
+val ColorScheme.onWarningFill get() = statusFills.onWarning
 val ColorScheme.warningContainer get() = toneOf(warningContainerPalette, 90, 30)
 val ColorScheme.onWarningContainer get() = toneOf(warningPalette, 30, 90)
+val ColorScheme.errorFill get() = statusFills.error
+val ColorScheme.onErrorFill get() = statusFills.onError

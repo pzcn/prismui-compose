@@ -5,7 +5,7 @@ import com.prismui.foundation.BoxConstraints
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
-import androidx.compose.foundation.text.input.maxLength
+import androidx.compose.foundation.text.input.delete
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -28,6 +28,10 @@ private const val TEXT_INSET = 41f
 private const val CLEAR_REACH = 49f
 private const val CLEAR_SIZE = 24f
 
+internal fun maxLengthInputTransformation(maxLength: Int): InputTransformation = InputTransformation {
+    if (length > maxLength) delete(maxLength, length)
+}
+
 /** Whether keyboard or remote focus shows its ring (focus.dart's FocusMovedByKey). */
 val LocalFocusMovedByKey = androidx.compose.runtime.compositionLocalOf { false }
 
@@ -44,6 +48,7 @@ fun SearchField(
     hintText: String? = null,
     onSubmitted: (() -> Unit)? = null,
     trailing: (@Composable () -> Unit)? = null,
+    autocorrect: Boolean = true,
 ) {
     val owned = remember { TextFieldState() }
     val controller = state ?: owned
@@ -59,7 +64,7 @@ fun SearchField(
             snapshotFlow { controller.text.toString() }.collect { if (!first) changed(it); first = false }
         }
     }
-    val transformation = remember { InputTransformation.maxLength(SEARCH_MAX_LENGTH) }
+    val transformation = remember { maxLengthInputTransformation(SEARCH_MAX_LENGTH) }
     TextField(
         state = controller,
         modifier = modifier,
@@ -69,9 +74,10 @@ fun SearchField(
         style = AppTextStyle.Body.of(),
         inputTransformation = transformation,
         autofocus = autofocus,
+        autocorrect = autocorrect,
         onSubmitted = { onSubmitted?.invoke() },
         // Not dense: a dense decorator fits its fill to the text and ignores
-        // the minimum height, which desktop's compact density left short.
+        // the minimum height.
         decoration = InputDecoration(
             constraints = (height ?: TonalButtonSize.Bar.button).let { BoxConstraints(0f, Float.POSITIVE_INFINITY, it, it) },
             filled = fill != null,

@@ -14,15 +14,20 @@ data class IconButtonData(
     val isLoading: Boolean = false,
     /** Non-null makes the button a toggle that shows this state. */
     val isSelected: Boolean? = null,
+    val selectedGlyph: Glyph? = null,
     /** Non-null makes the button open these items as a menu. */
     val menuItems: (() -> List<PopupMenuItem>)? = null,
-)
+) {
+    fun resolveGlyph(selectedFallback: Glyph? = null): Glyph =
+        if (isSelected == true) selectedGlyph ?: selectedFallback ?: glyph else glyph
+}
 
 /** An app bar action from [IconButtonData], standing in a spinner while loading. */
 @Composable
 fun AppBarActionButton(data: IconButtonData, icon: (@Composable () -> Unit)? = null) {
     val cs = Theme.colorScheme
     val glass = TonalButtonThemeDefaults.glass
+    val resolvedGlyph = data.resolveGlyph()
     val button: @Composable (onPressed: (() -> Unit)?) -> Unit = { onPressed ->
         IconButton(
             tooltip = data.tooltip,
@@ -34,7 +39,7 @@ fun AppBarActionButton(data: IconButtonData, icon: (@Composable () -> Unit)? = n
             onPressed = if (data.isLoading) null else onPressed,
             icon = {
                 if (data.isLoading) ActivityIndicator(size = TonalButtonSize.Bar.icon)
-                else BarItemGlyph(key = if (icon == null) data.glyph else null) { (icon ?: { GlyphIcon(data.glyph) })() }
+                else BarItemGlyph(key = if (icon == null) resolvedGlyph else null) { (icon ?: { GlyphIcon(resolvedGlyph) })() }
             },
         )
     }

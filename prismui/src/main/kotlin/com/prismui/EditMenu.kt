@@ -3,6 +3,8 @@ package com.prismui
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -11,12 +13,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.TextToolbar
 import androidx.compose.ui.platform.TextToolbarStatus
 import androidx.compose.ui.semantics.Role
@@ -25,19 +30,22 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.LayoutDirection
+import com.prismui.animation.AnimationController
 import com.prismui.animation.Curves
 import com.prismui.animation.CurvedAnimation
-import com.prismui.animation.AnimationController
+import com.prismui.animation.Interval
 import com.prismui.animation.SpringCurve
 import com.prismui.animation.SpringDescription
+import com.prismui.animation.animateColorTween
+import com.prismui.animation.animateTween
 import com.prismui.icons.GlyphIcon
 import com.prismui.icons.Glyphs
 import com.prismui.navigation.NavigatorState
 import com.prismui.navigation.Route
-import kotlin.math.ceil
-import androidx.compose.foundation.gestures.detectTapGestures
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.launch
+import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -58,8 +66,25 @@ private const val CARD_ROW_HEIGHT = 42f
 private const val CARD_INSET = 8f
 private const val CARD_ROW_PADDING = 12f
 private val CARD_CORNER = AppCorner.md + CARD_INSET
+private const val MENU_PRESS_GROWTH = 16.0
+private const val MENU_PRESS_PULL = 1.0
+private const val HELD_LIGHT = 0.065f
+private const val HELD_LIGHT_WASH = 0.8f
+private const val LIGHT_IN = 120L
+private const val LIGHT_OUT = 360L
+private const val OPEN_DURATION = 405L
+// From when one menu starts closing to when the next starts opening.
+private const val FOLLOW_DELAY = 250L
+
+private val pressedLight = Color(0x66BCBCBC)
+private val pressedDark = Color(0x40CCCCCC)
 
 private val openCurve = SpringCurve(SpringDescription(1.0, 522.9, 38.87), 0.405)
+private val followCurve = Interval(
+    FOLLOW_DELAY.toDouble() / (FOLLOW_DELAY + OPEN_DURATION).toDouble(),
+    1.0,
+    openCurve,
+)
 private val unfoldCurve = SpringCurve(SpringDescription(1.0, 300.0, 30.0), 0.45)
 private val pressOnly = StateOverlay(hovered = false, pressed = true)
 
@@ -69,9 +94,14 @@ private val pressOnly = StateOverlay(hovered = false, pressed = true)
  * navigator's coordinates. Picking an item only runs it; the selection's
  * owner decides what follows.
  */
-class EditMenuRoute(items: List<PopupMenuItem>, selection: Rect) : Route<Unit>() {
+class EditMenuRoute(
+    items: List<PopupMenuItem>,
+    selection: Rect,
+    /** Whether this menu takes over from one only now closing, and waits for it to leave. */
+    val follows: Boolean = false,
+) : Route<Unit>() {
     override val opaque = false
-    override val transitionDurationMillis = 405L
+    override val transitionDurationMillis = if (follows) FOLLOW_DELAY + OPEN_DURATION else OPEN_DURATION
     override val reverseTransitionDurationMillis = 150L
 
     var items by mutableStateOf(items)
@@ -88,15 +118,28 @@ private fun EditMenu(route: EditMenuRoute) {
     val scope = rememberCoroutineScope()
     val unfold = remember { AnimationController(scope, 0.0, 450L) }
     val unfolded = remember { CurvedAnimation(unfold, unfoldCurve) }
-    val opened = remember { CurvedAnimation(route.controller, openCurve, Curves.easeIn) }
+    val opened = remember(route.follows) {
+        CurvedAnimation(route.controller, if (route.follows) followCurve else openCurve, Curves.easeIn)
+    }
     DisposableEffect(Unit) { onDispose { unfold.dispose() } }
+    var held by remember { mutableStateOf<Int?>(null) }
+    var heldAt by remember { mutableStateOf(Offset.Zero) }
     var lastItems by remember { mutableStateOf(route.items) }
-    if (lastItems !== route.items) { lastItems = route.items; unfold.value = 0.0 }
+    if (lastItems !== route.items) {
+        lastItems = route.items
+        unfold.value = 0.0
+        held = null
+    }
+    fun setHeld(index: Int, isHeld: Boolean, at: Offset) {
+        if (!isHeld && held != index) return
+        held = if (isHeld) index else null
+        if (isHeld) heldAt = at
+    }
     val cs = Theme.colorScheme
     val style = AppTextStyle.Subheadline.of()
     val measure = rememberMeasure()
     val items = route.items
-    val widths = items.map { ceil(measure.textSize(it.label, style).width) + 2 * CELL_PADDING }
+    val cellWidths = items.map { ceil(measure.textSize(it.label, style).width) + 2 * CELL_PADDING }
     val padding = mediaPadding
     val insets = viewInsets
     Box(
@@ -115,14 +158,27 @@ private fun EditMenu(route: EditMenuRoute) {
             Layout(
                 modifier = Modifier.fillMaxSize(),
                 content = {
-                    MenuPane(route, opened, unfolded, unfold, widths, style)
+                    val o = opened.value.toFloat()
+                    // Nothing shows yet while a menu waits to follow another.
+                    ActivateBox(active = o > 0f) {
+                        MenuPane(
+                            route = route,
+                            unfolded = unfolded,
+                            unfold = unfold,
+                            cellWidths = cellWidths,
+                            style = style,
+                            held = held,
+                            heldAt = heldAt,
+                            onHeldChange = ::setHeld,
+                        )
+                    }
                 },
             ) { ms, c ->
                 val d = density
                 val wDp = c.maxWidth / d
                 val hDp = c.maxHeight / d
                 val area = Rect(MARGIN, padding.top, max(wDp - MARGIN, MARGIN), max(hDp - max(padding.bottom, insets.bottom), padding.top))
-                val geo = menuGeometry(route.selection, area, widths, items.size)
+                val geo = menuGeometry(route.selection, area, cellWidths, items.size)
                 val o = opened.value.toFloat()
                 val u = unfolded.value.toFloat()
                 val width = lerp(geo.barWidth, geo.cardWidth, u)
@@ -145,32 +201,44 @@ private fun EditMenu(route: EditMenuRoute) {
     }
 }
 
+private class BarLayout(val widths: List<Float>, val width: Float)
+
 private class MenuGeometry(
-    val barWidth: Float, val barLeft: Float, val barTop: Float, val below: Boolean,
-    val cardWidth: Float, val cardHeight: Float, val cardLeft: Float, val cardTop: Float, val count: Int,
+    val barWidth: Float,
+    val barLeft: Float,
+    val barTop: Float,
+    val below: Boolean,
+    val cardWidth: Float,
+    val cardHeight: Float,
+    val cardLeft: Float,
+    val cardTop: Float,
 )
 
-private fun fittingCells(widths: List<Float>, maxWidth: Float): Int {
+private fun barLayout(widths: List<Float>, maxWidth: Float): BarLayout {
     val total = widths.sum() + 2 * BAR_INSET
-    if (total <= maxWidth) return widths.size
-    var used = 2 * BAR_INSET + CHEVRON_SIZE
-    var count = 0
+    if (total <= maxWidth) return BarLayout(widths, total)
+    val insets = min(maxWidth, 2 * BAR_INSET)
+    val room = maxWidth - insets
+    if (widths.size == 1) return BarLayout(listOf(max(0f, room)), maxWidth)
+    val chevron = min(room, CHEVRON_SIZE)
+    var used = 0f
+    val visible = ArrayList<Float>()
     for (w in widths) {
-        if (used + w > maxWidth) break
-        used += w
-        count++
+        val available = room - chevron - used
+        if (available <= 0f || (w > available && visible.isNotEmpty())) break
+        val taken = min(w, available)
+        visible += taken
+        used += taken
     }
-    return max(count, 1)
+    return BarLayout(visible, insets + used + chevron)
 }
 
 private fun clampTo(v: Float, low: Float, high: Float) = max(low, min(v, max(low, high)))
 private fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t
 
 private fun menuGeometry(selection: Rect, area: Rect, widths: List<Float>, itemCount: Int): MenuGeometry {
-    val count = fittingCells(widths, area.width)
-    val fits = count == widths.size
-    val barWidth = if (fits) widths.sum() + 2 * BAR_INSET
-    else min(area.width, widths.take(count).sum() + 2 * BAR_INSET + CHEVRON_SIZE)
+    val layout = barLayout(widths, area.width)
+    val barWidth = layout.width
     val topBelow = selection.bottom + LINE_GAP
     val topAbove = selection.top - LINE_GAP - BAR_HEIGHT
     val wantsBelow = selection.center.y < area.center.y
@@ -182,26 +250,36 @@ private fun menuGeometry(selection: Rect, area: Rect, widths: List<Float>, itemC
     val cardWidth = min(CARD_WIDTH, area.width)
     val cardLeft = clampTo(selection.center.x - cardWidth / 2, area.left, area.right - cardWidth)
     val cardTop = clampTo(barTop, area.top, area.bottom - cardHeight)
-    return MenuGeometry(barWidth, barLeft, barTop, below, cardWidth, cardHeight, cardLeft, cardTop, count)
+    return MenuGeometry(barWidth, barLeft, barTop, below, cardWidth, cardHeight, cardLeft, cardTop)
 }
 
 @Composable
 private fun MenuPane(
     route: EditMenuRoute,
-    opened: CurvedAnimation,
     unfolded: CurvedAnimation,
     unfold: AnimationController,
-    widths: List<Float>,
+    cellWidths: List<Float>,
     style: androidx.compose.ui.text.TextStyle,
+    held: Int?,
+    heldAt: Offset,
+    onHeldChange: (Int, Boolean, Offset) -> Unit,
 ) {
     val cs = Theme.colorScheme
     val u = unfolded.value.toFloat()
     val corner = lerp(BAR_HEIGHT / 2, CARD_CORNER, u)
+    val isHeld = held != null
+    val lit = animateTween(
+        target = if (isHeld) 1.0 else 0.0,
+        durationMillis = motionDuration(if (isHeld) LIGHT_IN else LIGHT_OUT),
+        curve = Curves.easeOut,
+    ).value.toFloat()
+
     val pane: @Composable (@Composable () -> Unit) -> Unit = if (LocalLiquidGlass.current.enabled) ({ child ->
         LiquidGlass(
             LiquidGlassStyle.editMenu(cs),
             borderRadius = com.prismui.foundation.CornerRadii.all(corner),
-            shadows = listOf(com.prismui.foundation.BoxShadow(cs.shadow.copy(alpha = 0.04f), androidx.compose.ui.geometry.Offset(0f, 2f), 8f)),
+            shadows = listOf(com.prismui.foundation.BoxShadow(cs.shadow.copy(alpha = 0.04f), Offset(0f, 2f), 8f)),
+            glow = LiquidGlassGlow(center = heldAt, reach = BAR_HEIGHT, strength = HELD_LIGHT * lit, wash = HELD_LIGHT_WASH),
             hold = true,
         ) { child() }
     }) else ({ child ->
@@ -212,50 +290,74 @@ private fun MenuPane(
             shape = AppShape.all(corner),
         ) { child() }
     })
-    pane {
-        Box(Modifier.fillMaxSize()) {
-            val items = route.items
-            val count = fittingCells(widths, Float.POSITIVE_INFINITY).let { _ ->
-                // The bar shows what fits the pane's own width.
-                widths.size
-            }
-            @Suppress("UNUSED_VARIABLE") val unusedCount = count
-            if (u < 1f) {
-                Box(Modifier.graphicsLayer { alpha = (1 - u).coerceIn(0f, 1f) }) {
-                    MenuBar(items, widths, style, onUnfold = { unfold.forward() })
+    ElasticPress(
+        enabled = u == 0f,
+        pullPastEdges = true,
+        maxGrowth = MENU_PRESS_GROWTH,
+        maxPull = MENU_PRESS_PULL,
+    ) {
+        pane {
+            Box(Modifier.fillMaxSize()) {
+                val items = route.items
+                if (u < 1f) {
+                    Box(Modifier.graphicsLayer { alpha = (1 - u).coerceIn(0f, 1f) }) {
+                        MenuBar(items, cellWidths, style, held = held, onHeldChange = onHeldChange, onUnfold = { unfold.forward() })
+                    }
                 }
-            }
-            if (u > 0f) {
-                Box(Modifier.graphicsLayer { alpha = u.coerceIn(0f, 1f) }) { MenuCard(items) }
+                if (u > 0f) {
+                    Box(Modifier.graphicsLayer { alpha = u.coerceIn(0f, 1f) }) { MenuCard(items) }
+                }
             }
         }
     }
-    @Suppress("UNUSED_VARIABLE") val unusedOpened = opened
 }
 
 /** The capsule: as many labels as fit, a chevron to unfold the rest. */
 @Composable
-private fun MenuBar(items: List<PopupMenuItem>, widths: List<Float>, style: androidx.compose.ui.text.TextStyle, onUnfold: () -> Unit) {
+private fun MenuBar(
+    items: List<PopupMenuItem>,
+    cellWidths: List<Float>,
+    style: androidx.compose.ui.text.TextStyle,
+    held: Int?,
+    onHeldChange: (Int, Boolean, Offset) -> Unit,
+    onUnfold: () -> Unit,
+) {
     val cs = Theme.colorScheme
     val divider = DividerDefaults.color()
     val strings = UiStrings.current
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val pressedBg = if (Theme.brightness == Brightness.Dark) pressedDark else pressedLight
+    var lastLayout by remember { mutableStateOf(BarLayout(cellWidths, cellWidths.sum() + 2 * BAR_INSET)) }
+
+    fun centerOf(index: Int): Offset {
+        val ws = lastLayout.widths
+        var fromStart = BAR_INSET
+        for (j in 0 until min(index, ws.size)) fromStart += ws[j]
+        fromStart += ws.getOrElse(index) { 0f } / 2f
+        val x = if (rtl) lastLayout.width - fromStart else fromStart
+        return Offset(x, BAR_HEIGHT / 2f)
+    }
+
     Layout(
         content = {
             items.forEachIndexed { i, item ->
-                // The highlight is smaller than the cell, the target is not.
-                ExactBox(Modifier.pointerInput(item) { detectTapGestures { item.onPressed?.invoke() } }) {
-                    ExactAlign {
-                        Padded(EdgeInsets(CELL_PRESS_INSET, 0f, CELL_PRESS_INSET, 0f)) {
-                            SizedBoxExact(heightDp = CELL_PRESS_HEIGHT) {
-                                PressRegion(onTap = { item.onPressed?.invoke() }, canRequestFocus = false, shape = AppShape.full, overlay = pressOnly) {
-                                    ExactAlign { Text(item.label, style = style, maxLines = 1) }
-                                }
-                            }
+                val bg = animateColorTween(if (held == i) pressedBg else Colors.Transparent, 50L).value
+                PressRegion(
+                    onTap = { item.onPressed?.invoke() },
+                    onPressChange = { onHeldChange(i, it, centerOf(i)) },
+                    canRequestFocus = false,
+                ) {
+                    Padded(EdgeInsets(CELL_PRESS_INSET, (BAR_HEIGHT - CELL_PRESS_HEIGHT) / 2, CELL_PRESS_INSET, (BAR_HEIGHT - CELL_PRESS_HEIGHT) / 2)) {
+                        ExactBox(Modifier.shapeDecoration(AppShape.full, bg)) {
+                            ExactAlign { Text(item.label, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                         }
                     }
                 }
             }
-            items.forEach { _ -> Canvas(Modifier) { drawRect(divider) } }
+            items.forEachIndexed { i, _ ->
+                val hidden = held == i || held == i - 1
+                Canvas(Modifier) { if (!hidden) drawRect(divider) }
+            }
             Box(Modifier.semantics { role = Role.Button; contentDescription = strings.more }) {
                 SizedBoxExact(widthDp = CHEVRON_SIZE, heightDp = CHEVRON_SIZE) {
                     PressRegion(
@@ -274,10 +376,13 @@ private fun MenuBar(items: List<PopupMenuItem>, widths: List<Float>, style: andr
         val inset = BAR_INSET * d
         val maxW = c.maxWidth.toFloat()
         // The pane is laid out at whole pixels; a total within one of it still fits.
-        val count = fittingCells(widths, (maxW + 1f) / d)
+        val laid = barLayout(cellWidths, (maxW + 1f) / d)
+        lastLayout = laid
+        val visibleWidths = laid.widths
+        val count = visibleWidths.size
         val h = c.maxHeight.toFloat()
         val cells = ms.take(items.size).mapIndexed { i, m ->
-            if (i < count) m.measureExact(ExactConstraints.tight(widths[i] * d, h)) else null
+            if (i < count) m.measureExact(ExactConstraints.tight(visibleWidths[i] * d, h)) else null
         }
         val seps = ms.subList(items.size, items.size * 2).map { it.measure(Constraints.fixed(1, (SEPARATOR_HEIGHT * d).roundToInt())) }
         val chevron = if (count < items.size) ms[items.size * 2].measure(Constraints()) else null
@@ -285,11 +390,17 @@ private fun MenuBar(items: List<PopupMenuItem>, widths: List<Float>, style: andr
             var x = inset
             cells.forEachIndexed { i, p ->
                 if (p == null) return@forEachIndexed
-                if (i > 0) placeExact(seps[i], x - 0.5f, (h - SEPARATOR_HEIGHT * d) / 2)
-                placeExact(p, x, 0f)
-                x += widths[i] * d
+                val w = visibleWidths[i] * d
+                if (i > 0) {
+                    val sx = if (rtl) maxW - x - 0.5f else x - 0.5f
+                    placeExact(seps[i], sx, (h - SEPARATOR_HEIGHT * d) / 2)
+                }
+                placeExact(p, if (rtl) maxW - x - w else x, 0f)
+                x += w
             }
-            if (chevron != null) placeExact(chevron, maxW - inset - chevron.width, (h - chevron.height) / 2)
+            if (chevron != null) {
+                placeExact(chevron, if (rtl) inset else maxW - inset - chevron.width, (h - chevron.height) / 2)
+            }
         }
     }
 }
@@ -298,20 +409,27 @@ private fun MenuBar(items: List<PopupMenuItem>, widths: List<Float>, style: andr
 @Composable
 private fun MenuCard(items: List<PopupMenuItem>) {
     val style = AppTextStyle.Body.of()
-    Padded(EdgeInsets.all(CARD_INSET)) {
-        FlutterColumn(stretch = true) {
-            for (item in items) {
-                SizedBoxExact(heightDp = CARD_ROW_HEIGHT) {
-                    PressRegion(onTap = { item.onPressed?.invoke() }, canRequestFocus = false, shape = AppShape.all(AppCorner.md), overlay = pressOnly) {
-                        Padded(EdgeInsets(CARD_ROW_PADDING, 0f, CARD_ROW_PADDING, 0f)) {
-                            ExpandedRow(
-                                leading = {
-                                    val g = item.glyph
-                                    if (g != null) FlutterRow(spacing = 12f) { GlyphIcon(g, size = 20f) }
-                                },
-                                spacing = if (item.glyph != null) 12f else 0f,
-                                expanded = { Text(item.label, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            ) {}
+    val iconWidth = 20f
+    val iconGap = 12f
+    WidthBuilder { width ->
+        val showIcon = width > 2 * (CARD_INSET + CARD_ROW_PADDING) + iconWidth + iconGap
+        Padded(EdgeInsets.all(CARD_INSET)) {
+            ExactBox(Modifier.verticalScroll(rememberScrollState())) {
+                FlutterColumn(stretch = true) {
+                    for (item in items) {
+                        SizedBoxExact(heightDp = CARD_ROW_HEIGHT) {
+                            PressRegion(onTap = { item.onPressed?.invoke() }, canRequestFocus = false, shape = AppShape.all(AppCorner.md), overlay = pressOnly) {
+                                Padded(EdgeInsets(CARD_ROW_PADDING, 0f, CARD_ROW_PADDING, 0f)) {
+                                    ExpandedRow(
+                                        leading = {
+                                            val g = item.glyph
+                                            if (g != null && showIcon) FlutterRow(spacing = iconGap) { GlyphIcon(g, size = iconWidth) }
+                                        },
+                                        spacing = if (item.glyph != null && showIcon) iconGap else 0f,
+                                        expanded = { Text(item.label, style = style, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                                    ) {}
+                                }
+                            }
                         }
                     }
                 }
@@ -326,6 +444,7 @@ private fun MenuCard(items: List<PopupMenuItem>) {
  */
 class PrismTextToolbar(private val navigator: NavigatorState, private val strings: () -> UiLocalizations) : TextToolbar {
     private var route: EditMenuRoute? = null
+    private var closingRoute: EditMenuRoute? = null
 
     override val status: TextToolbarStatus
         get() = if (route != null) TextToolbarStatus.Shown else TextToolbarStatus.Hidden
@@ -338,21 +457,28 @@ class PrismTextToolbar(private val navigator: NavigatorState, private val string
         onSelectAllRequested: (() -> Unit)?,
     ) {
         val s = strings()
+        fun reselecting(run: () -> Unit): () -> Unit = {
+            closingRoute = route
+            hide()
+            run()
+        }
         val items = buildList {
             onCutRequested?.let { add(PopupMenuItem(s.cut, glyph = Glyphs.cut, onPressed = it)) }
             onCopyRequested?.let { add(PopupMenuItem(s.copy, glyph = Glyphs.copy, onPressed = it)) }
             onPasteRequested?.let { add(PopupMenuItem(s.paste, glyph = Glyphs.paste, onPressed = it)) }
-            onSelectAllRequested?.let { add(PopupMenuItem(s.selectAll, glyph = Glyphs.selectAll, onPressed = it)) }
+            onSelectAllRequested?.let { add(PopupMenuItem(s.selectAll, glyph = Glyphs.selectAll, onPressed = reselecting(it))) }
         }
         val selection = rect.let { Rect(it.left / densityOf(), it.top / densityOf(), it.right / densityOf(), it.bottom / densityOf()) }
-        if (items.isEmpty()) { hide(); return }
+        if (items.isEmpty()) { closingRoute = null; hide(); return }
         val r = route
         if (r != null && r.isActive) {
             r.items = items
             r.selection = selection
             return
         }
-        val next = EditMenuRoute(items, selection)
+        val follows = closingRoute?.isActive == true
+        closingRoute = null
+        val next = EditMenuRoute(items, selection, follows = follows)
         route = next
         navigator.push(next)
         navigator.scope.launch {
@@ -382,6 +508,7 @@ class PrismTextContextMenuProvider(
 ) : androidx.compose.foundation.text.contextmenu.provider.TextContextMenuProvider {
     internal var coordinates: androidx.compose.ui.layout.LayoutCoordinates? = null
     internal var density = 1f
+    private var closingRoute: EditMenuRoute? = null
 
     override suspend fun showTextContextMenu(
         dataProvider: androidx.compose.foundation.text.contextmenu.provider.TextContextMenuDataProvider,
@@ -391,6 +518,15 @@ class PrismTextContextMenuProvider(
         val closed = kotlinx.coroutines.CompletableDeferred<Unit>()
         val session = object : androidx.compose.foundation.text.contextmenu.data.TextContextMenuSession {
             override fun close() { closed.complete(Unit) }
+        }
+        fun reselecting(run: () -> Unit): () -> Unit = {
+            closingRoute = route
+            val r = route
+            route = null
+            if (r != null) {
+                if (r.isCurrent) navigator.pop() else if (r.isActive) navigator.removeRoute(r)
+            }
+            run()
         }
         fun itemsOf(data: androidx.compose.foundation.text.contextmenu.data.TextContextMenuData): List<PopupMenuItem> {
             val s = strings()
@@ -402,8 +538,8 @@ class PrismTextContextMenuProvider(
                     keys.CutKey -> PopupMenuItem(s.cut, glyph = Glyphs.cut, onPressed = run)
                     keys.CopyKey -> PopupMenuItem(s.copy, glyph = Glyphs.copy, onPressed = run)
                     keys.PasteKey -> PopupMenuItem(s.paste, glyph = Glyphs.paste, onPressed = run)
-                    keys.SelectAllKey -> PopupMenuItem(s.selectAll, glyph = Glyphs.selectAll, onPressed = run)
-                    SelectWordKey -> PopupMenuItem(s.select, glyph = Glyphs.selectAll, onPressed = run)
+                    keys.SelectAllKey -> PopupMenuItem(s.selectAll, glyph = Glyphs.selectAll, onPressed = reselecting(run))
+                    SelectWordKey -> PopupMenuItem(s.select, glyph = Glyphs.selectAll, onPressed = reselecting(run))
                     else -> null
                 }
             }.let { list ->
@@ -425,9 +561,15 @@ class PrismTextContextMenuProvider(
                 launch {
                     androidx.compose.runtime.snapshotFlow { itemsOf(dataProvider.data()) to boundsDp() }.collect { (items, bounds) ->
                         val r = route
-                        if (items.isEmpty()) { closed.complete(Unit); return@collect }
+                        if (items.isEmpty()) {
+                            closingRoute = null
+                            closed.complete(Unit)
+                            return@collect
+                        }
                         if (r == null) {
-                            val next = EditMenuRoute(items, bounds)
+                            val follows = closingRoute?.isActive == true
+                            closingRoute = null
+                            val next = EditMenuRoute(items, bounds, follows = follows)
                             route = next
                             navigator.push(next)
                             launch { next.completer.await(); closed.complete(Unit) }

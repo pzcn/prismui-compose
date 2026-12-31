@@ -81,8 +81,12 @@ enum class PressLook {
 @Immutable
 internal data class Look(val fill: Color, val side: BorderSide, val foreground: Color?)
 
+object PressSurfaceDefaults {
+    const val lookDuration = 200L
+    val lookCurve = Curves.fastOutSlowIn
+}
+
 private const val REVEAL_DELAY = 150L
-private const val LOOK_DURATION = 200L
 private const val TINT_RELEASE = 250L
 private const val INK_FADE = 200L
 private const val HOVER_ALPHA = 0.04f
@@ -123,7 +127,6 @@ fun PressSurface(
     val scope = rememberCoroutineScope()
     val enabled = onPressed != null && !inert
     val colorScheme = Theme.colorScheme
-    val platform = Theme.data.platform
     val view = LocalView.current
     val inScrollView = LocalInScrollView.current
     val inputMode = LocalInputModeManager.current
@@ -140,7 +143,7 @@ fun PressSurface(
 
     if (!enabled && (st.reveal != null || st.press.value > 0)) st.cancelPress(look, ::dur)
 
-    val sparkling = platform == TargetPlatform.Android
+    val sparkling = true
 
     fun invoke() {
         if (!(currentOnPressed != null && !inert)) return
@@ -161,11 +164,11 @@ fun PressSurface(
 
     // The ring shows only for focus a key moved.
     val ringed = st.focused && inputMode.inputMode == InputMode.Keyboard
-    val effectiveSide = if (!ringed) side else focusRingSide(colorScheme, ringStandsOff).let {
+    val effectiveSide = if (!ringed) side else focusRingSide(colorScheme, fill = fill, standsOff = ringStandsOff).let {
         if (ringColor != null) it.copy(color = ringColor) else it
     }
     val lookNow = Look(fill, effectiveSide, foreground)
-    st.moveLook(lookNow, dur(LOOK_DURATION))
+    st.moveLook(lookNow, dur(PressSurfaceDefaults.lookDuration))
     val previousLook = st.previousLook ?: lookNow
     val transition = st.lookCurve ?: StoppedAnimation(1.0)
 
@@ -347,7 +350,7 @@ internal class PressState(private val scope: kotlinx.coroutines.CoroutineScope) 
             lerpNullable(from.foreground, cur.foreground, progress),
         )
         val motion = lookMotion ?: AnimationController(scope).also { lookMotion = it }
-        if (lookCurve == null) lookCurve = CurvedAnimation(motion, Curves.fastOutSlowIn)
+        if (lookCurve == null) lookCurve = CurvedAnimation(motion, PressSurfaceDefaults.lookCurve)
         motion.durationMillis = durationMillis
         motion.forward(from = 0.0)
     }

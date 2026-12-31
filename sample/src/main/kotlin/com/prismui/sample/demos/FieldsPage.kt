@@ -20,7 +20,7 @@ fun FieldsPage() {
     val query = rememberTextFieldState("prism")
     PageScaffold("Fields") {
         TextField(name)
-        TextField(empty, decoration = InputDecoration(hintText = "Hint text", helperText = "Helper text under the field"))
+        TextField(empty, decoration = InputDecoration(hintText = "Hint text"))
         TextField(error, decoration = InputDecoration(errorText = "Enter a valid email"))
         TextField(counted, maxLength = 20)
         TextField(money, decoration = InputDecoration(prefixText = "$ ", suffixText = "USD", prefixIcon = { GlyphIcon(Glyphs.search) }))

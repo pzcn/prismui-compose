@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.Layout
@@ -69,7 +70,7 @@ private const val SHADOW_ROOM = 8f
 private const val MAX_ITEM_EXTENT = 86f
 private const val MIN_CELL = 54.0
 private const val TITLE_ROOM = 12.0
-private const val CROWDED_OVERLAP = 8.25
+private const val CROWDED_OVERLAP = 20.0
 private const val MIN_FOUR_LENS = 94.0
 private const val FULL_WIDTH_COUNT = 5
 private const val WIDEST_PHONE = 440f
@@ -383,6 +384,7 @@ fun FloatingNavigationBar(
     val floating = SurfaceLevel.floatingOf(cs)
     val barColor = floating.colorOf(cs)
     val densityNow = androidx.compose.ui.platform.LocalDensity.current.density
+    val defaultHeightDp = NavigationDockDefaults.height()
     val shadows = dockShadows(cs)
     val exact = remember { ExactSize() }
     fun androidx.compose.ui.graphics.drawscope.DrawScope.lensRectPx(): Rect {
@@ -392,11 +394,30 @@ fun FloatingNavigationBar(
         val left = if (rtl) size.width - pad - r.right * d else pad + r.left * d
         return Rect(left, pad + r.top * d, left + r.width * d, pad + r.bottom * d)
     }
-    val lensed = glass && ultra && lift.value > 0
+    val liftSeen = LensGlass.seen(lift.value)
+    // Keep presses tied to their original destination when destinations change in crowded layouts.
+    val pressedIdx = state.pressedIndex
+    if (pressedIdx != null) {
+        val after = destinations.getOrNull(pressedIdx)
+        val pressedDest = state.pressedDestination
+        if (pressedDest != null && (after == null || after.glyph != pressedDest.glyph || after.label != pressedDest.label)) {
+            state.pointer = null
+            state.pressedIndex = null
+            state.pressedDestination = null
+            state.dragging = false
+            state.dropping = true
+            lens.springTo(selected.toDouble(), travelSpring)
+            dropLift()
+            glow.springTo(0.0, glowOutSpring)
+            glowSpread.springTo(1.0, glowOutSpring)
+            stretch.springTo(0.0, dockPressSpring)
+            if (swell.target != 0.0) swell.springTo(0.0, dockPressSpring)
+        }
+    }
+    val lensed = glass && ultra && liftSeen > 0.0
     val insideTint = if (glass && !ultra) {
         // Without a pane of its own the copy takes the light that one adds.
-        val b = LiquidGlassStyle.lensContent(cs).brightness
-        Color(min(cs.primary.red * b, 1f), min(cs.primary.green * b, 1f), min(cs.primary.blue * b, 1f), cs.primary.alpha)
+        LensContent.lit(cs.primary, LiquidGlassStyle.lensContent(cs).brightness)
     } else cs.primary
 
     Layout(
@@ -428,22 +449,22 @@ fun FloatingNavigationBar(
                 // _Lens: the platter behind the destinations, lightening as it lifts.
                 if (destinations.isEmpty()) return@drawBehind
                 val rect = lensRectPx()
-                val l = lift.value.toFloat().coerceIn(0f, 1f)
+                val l = LensGlass.seen(lift.value.toFloat())
                 val platter = if (glass) {
                     // On glass it rests in the secondary hue, sunk in dark mode, and clears as it lifts.
                     val tone = if (cs.brightness == Brightness.Dark) 4.0 else 90.0
                     val secondary = Hct.fromInt(cs.secondary.toArgb())
                     val c = Color(Hct.from(secondary.hue, secondary.chroma, tone).toInt())
                     c.copy(alpha = 0.85f * (1 - l))
-                } else alphaBlend(cs.onSurface.copy(alpha = 0.08f * l), floating.next.colorOf(cs))
+                } else alphaBlend(cs.onSurface.copy(alpha = 0.08f * lift.value.toFloat().coerceIn(0f, 1f)), floating.next.colorOf(cs))
                 drawPath(AppShape.full.getOuterPath(rect, d), platter)
-                if (glass && lift.value > 0) {
+                if (glass && l > 0f) {
                     // The clear lens a lifted selection becomes, bending the bar's glass.
                     val strength = if (cs.brightness == Brightness.Dark) 3f else 1f
                     drawLiquidGlass(
                         lensPane, glassCtx, rect,
                         LiquidGlassShape.Corners(com.prismui.foundation.CornerRadii.all(rect.minDimension / 2 / d)),
-                        LiquidGlassStyle.lens(cs).scale(lift.value.toFloat()),
+                        LiquidGlassStyle.lens(cs).scale(l),
                         shadows = listOf(BoxShadow(cs.shadow.copy(alpha = 0.055f * strength * l), Offset(0f, 8f), 5f)),
                         under = barPane.replay,
                     )
@@ -451,7 +472,8 @@ fun FloatingNavigationBar(
             }
             .drawWithContent {
                 drawContent()
-                if (!(glass && ultra && lift.value > 0) || destinations.isEmpty()) return@drawWithContent
+                val l = LensGlass.seen(lift.value.toFloat())
+                if (!(glass && ultra && l > 0f) || destinations.isEmpty()) return@drawWithContent
                 // What the lens shows of the destinations, warped by a pane of its own that reads only them.
                 val d = density
                 val rect = lensRectPx()
@@ -460,7 +482,7 @@ fun FloatingNavigationBar(
                     drawLiquidGlass(
                         contentPane, glassCtx, rect,
                         LiquidGlassShape.Corners(com.prismui.foundation.CornerRadii.all(rect.minDimension / 2 / d)),
-                        LiquidGlassStyle.lensContent(cs).scale(lift.value.toFloat()),
+                        LiquidGlassStyle.lensContent(cs).copy(ground = barColor).scale(l),
                         under = {
                             for ((layer, at) in insideLayers.values) {
                                 val o = at()
@@ -491,6 +513,7 @@ fun FloatingNavigationBar(
                                 if (destinations.isNotEmpty()) {
                                     val index = indexAt(positionAt(change.position, d))
                                     state.pressedIndex = index
+                                    state.pressedDestination = destinations[index]
                                     state.pressX = change.position.x
                                     state.dragging = false
                                     state.dropping = false
@@ -498,7 +521,7 @@ fun FloatingNavigationBar(
                                     lens.springTo(index.toDouble(), travelSpring)
                                 }
                             }
-                            e.type == PointerEventType.Move && change.id == state.pointer -> {
+                            e.type == PointerEventType.Move && !change.isConsumed && change.id == state.pointer -> {
                                 tracker.addPosition(change.uptimeMillis, change.position)
                                 glowAt = change.position
                                 val pressed = state.pressedIndex
@@ -514,14 +537,15 @@ fun FloatingNavigationBar(
                                         if (index != state.pressedIndex) {
                                             view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                                             state.pressedIndex = index
+                                            state.pressedDestination = destinations.getOrNull(index)
                                         }
                                     }
                                 }
                                 change.consume()
                             }
-                            (e.type == PointerEventType.Release || !change.pressed) && change.id == state.pointer -> {
+                            (e.type == PointerEventType.Release || !change.pressed || change.isConsumed) && change.id == state.pointer -> {
                                 state.pointer = null
-                                val commit = e.type == PointerEventType.Release
+                                val commit = change.changedToUp()
                                 if (commit) {
                                     // Carries a drag let go mid-flick on to the next destination.
                                     val pressed = state.pressedIndex
@@ -539,6 +563,7 @@ fun FloatingNavigationBar(
                                 val index = state.pressedIndex
                                 if (index != null) {
                                     state.pressedIndex = null
+                                    state.pressedDestination = null
                                     state.dragging = false
                                     state.dropping = true
                                     lens.springTo((if (commit) index else currentSelected).toDouble(), travelSpring)
@@ -578,7 +603,7 @@ fun FloatingNavigationBar(
         val d = density
         val ec = ExactConstraints.take(c)
         val w = ec.maxWidth
-        val h = ec.maxHeight
+        val h = if (ec.maxHeight.isFinite() && ec.maxHeight <= 160f * d) ec.maxHeight else defaultHeightDp * d
         sizeNow = androidx.compose.ui.geometry.Size(w, h)
         val pad = (BAR_PADDING * d).toFloat()
         val innerW = (w - 2 * pad) / d
@@ -605,6 +630,7 @@ fun FloatingNavigationBar(
 private class DockPointerState {
     var pointer: androidx.compose.ui.input.pointer.PointerId? = null
     var pressedIndex: Int? = null
+    var pressedDestination: NavigationDockDestination? = null
     var pressX = 0f
     var dragging = false
     var dropping = false

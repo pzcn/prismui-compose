@@ -6,14 +6,16 @@
 build and depend on it:
 
 ```kotlin
-// settings.gradle.kts
-include(":prismui")
+// settings.gradle.kts (composite build)
+includeBuild("../prismui-compose")
 
 // app/build.gradle.kts
 dependencies {
-    implementation(project(":prismui"))
+    implementation("com.prismui:prismui")
 }
 ```
+
+Or include the `:prismui` module directly via `include(":prismui")` and `implementation(project(":prismui"))`.
 
 It exposes Compose UI, foundation and animation through `api`, so you don't
 need to add those yourself. It doesn't use Material 3.
@@ -112,7 +114,7 @@ fun SettingsPage() {
                 AppBar(
                     leading = {
                         TonalButtonTheme {
-                            IconButton(onPressed = { nav.pop() }, icon = { GlyphIcon(Glyphs.backFor(Theme.data.platform)) })
+                            IconButton(onPressed = { nav.pop() }, icon = { GlyphIcon(Glyphs.chevronBack) })
                         }
                     },
                     title = { Text("Settings") },

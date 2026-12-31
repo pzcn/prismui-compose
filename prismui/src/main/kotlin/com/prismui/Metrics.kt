@@ -101,7 +101,14 @@ fun listRowExtent(
     return max(minHeight, titleHeight + (subtitleHeight ?: 0f) + 2 * padding)
 }
 
+/** The width of a column a row reserves for a mark of its own, or for an app icon sized to it. */
 const val listLeadingSlotWidth = 24f
+
+/**
+ * What the line glyphs leave bare on each side of their 24 grid: 2.25 at the
+ * median. It is in grid units and scales with the size a glyph is drawn at.
+ */
+const val listLeadingGlyphInkInset = 2.25f
 const val pageToolbarHeight = 72f
 const val sheetToolbarHeight = 48f
 const val sheetAppBarHeight = 68f
@@ -111,3 +118,16 @@ const val bannerBarClearance = 59f
 const val midDuration = 200L
 const val commonDuration = 300L
 const val fadeTabDuration = 220L
+
+/** The plate a filled prefix icon stands on, and the glyph it draws on it. */
+const val listBadgeSize = 30f
+const val listBadgeGlyphSize = 20f
+
+/** The title gap a row sets after a badge, as iOS sets its settings icons. */
+const val listBadgeTitleGap = 12f
+
+/** From the box of an info header's line glyph to its label. */
+const val infoHeaderGlyphGap = listBadgeTitleGap
+
+/** The title gap after a leading that declares none of its own. */
+const val listLeadingTitleGap = 16f

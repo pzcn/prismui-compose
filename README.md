@@ -1,6 +1,7 @@
 # prismui-compose
 
-A Jetpack Compose port of [prism_ui](https://github.com/chen08209/prism_ui),
+A Jetpack Compose port of [prism_ui](https://github.com/chen08209/prism_ui)
+(synced to upstream **v0.2.0** / `9e728349`),
 an iOS-flavoured UI kit originally written for Flutter. It brings the same
 components, motion and look to Android apps written in Compose: grouped lists,
 large-title scaffolds, card page transitions, snap sheets, popup menus, a
@@ -20,7 +21,7 @@ glyph icons, navigator and routes.
 ## Requirements
 
 - minSdk 26, compileSdk 37, Java 17
-- Kotlin 2.4 with the Compose compiler plugin
+- Kotlin 2.5 with the Compose compiler plugin
 - Liquid Glass refraction and the press sparkle use AGSL shaders (API 33+).
   Older devices get a frosted fallback.
 
@@ -31,14 +32,16 @@ a module, either by copying `prismui/` in or with a composite build, then
 depend on it:
 
 ```kotlin
-// settings.gradle.kts
-include(":prismui")
+// settings.gradle.kts (composite build)
+includeBuild("../prismui-compose")
 
 // app/build.gradle.kts
 dependencies {
-    implementation(project(":prismui"))
+    implementation("com.prismui:prismui")
 }
 ```
+
+Or include the `:prismui` module directly via `include(":prismui")` and `implementation(project(":prismui"))`.
 
 Wrap your app in `PrismApp`. It provides the theme, the navigator, the
 overlay layers (popups, banners, the text loupe) and the text scale:

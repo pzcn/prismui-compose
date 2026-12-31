@@ -22,16 +22,6 @@ enum class ThemeMode { System, Light, Dark }
 enum class TapTargetSize { Padded, ShrinkWrap }
 enum class TargetPlatform { Android, Fuchsia, IOS, Linux, MacOS, Windows }
 
-@Immutable
-data class VisualDensity(val horizontal: Float = 0f, val vertical: Float = 0f) {
-    val baseSizeAdjustment: Offset get() = Offset(horizontal * 4f, vertical * 4f)
-
-    companion object {
-        val Standard = VisualDensity()
-        val Compact = VisualDensity(-2f, -2f)
-    }
-}
-
 private val baselineSeed = Color(0xFF6750A4)
 private val defaultSchemes = HashMap<Brightness, ColorScheme>()
 
@@ -42,14 +32,22 @@ private fun defaultScheme(brightness: Brightness) = defaultSchemes.getOrPut(brig
 @Immutable
 class ThemeData private constructor(
     val colorScheme: ColorScheme,
-    val platform: TargetPlatform,
+    private val elevatedColorScheme: ColorScheme,
     val fontFamily: FontFamily?,
-    val visualDensity: VisualDensity,
     val tapTargetSize: TapTargetSize,
     val scaffoldBackgroundColor: Color,
-    /** What sheets present with, where it differs. */
-    val elevatedColorScheme: ColorScheme?,
 ) {
+    /** What sheets present with. It presents with itself, so a sheet over a sheet lifts no further. */
+    val elevated: ThemeData by lazy {
+        if (elevatedColorScheme === colorScheme) this else ThemeData(
+            colorScheme = elevatedColorScheme,
+            elevatedColorScheme = elevatedColorScheme,
+            fontFamily = fontFamily,
+            tapTargetSize = tapTargetSize,
+            scaffoldBackgroundColor = SurfaceLevel.Page.colorOf(elevatedColorScheme),
+        )
+    }
+
     val brightness: Brightness get() = colorScheme.brightness
 
     val iconTheme: IconThemeData
@@ -61,54 +59,43 @@ class ThemeData private constructor(
     private fun textStyle(display: Boolean): TextStyle = TextStyle(
         color = colorScheme.onSurface,
         textDecoration = TextDecoration.None,
-        fontFamily = fontFamily ?: systemFontOf(platform, display),
+        fontFamily = fontFamily ?: systemFontOf(TargetPlatform.Android, display),
         platformStyle = PlatformTextStyle(includeFontPadding = false),
         lineHeightStyle = EvenLeading,
         // Flutter's text is unhinted and subpixel positioned.
         textMotion = TextMotion.Animated,
     )
 
+    /** A new [colorScheme] takes its own elevated scheme and page color. */
     fun copy(
         colorScheme: ColorScheme? = null,
-        platform: TargetPlatform? = null,
         fontFamily: FontFamily? = null,
-        visualDensity: VisualDensity? = null,
         tapTargetSize: TapTargetSize? = null,
         scaffoldBackgroundColor: Color? = null,
-        elevatedColorScheme: ColorScheme? = null,
-    ): ThemeData = invoke(
+    ): ThemeData = ThemeData(
         colorScheme = colorScheme ?: this.colorScheme,
-        platform = platform ?: this.platform,
+        elevatedColorScheme = colorScheme?.elevated ?: this.elevatedColorScheme,
         fontFamily = fontFamily ?: this.fontFamily,
-        visualDensity = visualDensity ?: this.visualDensity,
         tapTargetSize = tapTargetSize ?: this.tapTargetSize,
         scaffoldBackgroundColor = scaffoldBackgroundColor
-            ?: (if (colorScheme == null) this.scaffoldBackgroundColor else null),
-        elevatedColorScheme = elevatedColorScheme ?: this.elevatedColorScheme,
+            ?: if (colorScheme == null) this.scaffoldBackgroundColor else SurfaceLevel.Page.colorOf(colorScheme),
     )
 
     companion object {
         operator fun invoke(
             colorScheme: ColorScheme? = null,
             brightness: Brightness? = null,
-            platform: TargetPlatform? = null,
             fontFamily: FontFamily? = null,
-            visualDensity: VisualDensity? = null,
             tapTargetSize: TapTargetSize? = null,
             scaffoldBackgroundColor: Color? = null,
-            elevatedColorScheme: ColorScheme? = null,
         ): ThemeData {
             val scheme = colorScheme ?: defaultScheme(brightness ?: Brightness.Light)
-            val p = platform ?: TargetPlatform.Android
-            val desktop = p == TargetPlatform.MacOS || p == TargetPlatform.Windows || p == TargetPlatform.Linux
             return ThemeData(
                 colorScheme = scheme,
-                platform = p,
+                elevatedColorScheme = scheme.elevated,
                 fontFamily = fontFamily,
-                visualDensity = visualDensity ?: if (desktop) VisualDensity.Compact else VisualDensity.Standard,
-                tapTargetSize = tapTargetSize ?: if (desktop) TapTargetSize.ShrinkWrap else TapTargetSize.Padded,
+                tapTargetSize = tapTargetSize ?: TapTargetSize.Padded,
                 scaffoldBackgroundColor = scaffoldBackgroundColor ?: SurfaceLevel.Page.colorOf(scheme),
-                elevatedColorScheme = elevatedColorScheme,
             )
         }
 

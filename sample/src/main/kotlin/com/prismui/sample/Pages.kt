@@ -51,7 +51,7 @@ fun PageScaffold(
                     leading = if (canPop) ({
                         TonalButtonTheme {
                             Box(contentAlignment = Alignment.Center) {
-                                IconButton(onPressed = { nav.pop() }, icon = { GlyphIcon(Glyphs.backFor(Theme.data.platform)) })
+                                IconButton(onPressed = { nav.pop() }, icon = { GlyphIcon(Glyphs.backFor(TargetPlatform.Android)) })
                             }
                         }
                     }) else null,
@@ -183,14 +183,19 @@ fun ColorsTab() {
             "inversePrimary" to (cs.inversePrimary to cs.inverseSurface),
         ),
         "Secondary & tertiary" to listOf(
-            "secondary" to (cs.secondary to cs.onSecondary), "secondaryContainer" to (cs.secondaryContainer to cs.onSecondaryContainer),
-            "tertiary" to (cs.tertiary to cs.onTertiary), "tertiaryContainer" to (cs.tertiaryContainer to cs.onTertiaryContainer),
+            "secondary" to (cs.secondary to cs.onSurface), "secondaryContainer" to (cs.secondaryContainer to cs.onSecondaryContainer),
+            "tertiary" to (cs.tertiary to cs.onSurface), "tertiaryContainer" to (cs.tertiaryContainer to cs.onTertiaryContainer),
+        ),
+        "Status fills" to listOf(
+            "successFill" to (cs.successFill to cs.onSuccessFill),
+            "warningFill" to (cs.warningFill to cs.onWarningFill),
+            "errorFill" to (cs.errorFill to cs.onErrorFill),
         ),
         "Error" to listOf(
             "error" to (cs.error to cs.onError), "errorContainer" to (cs.errorContainer to cs.onErrorContainer),
         ),
         "Surface" to listOf(
-            "surface" to (cs.surface to cs.onSurface), "surfaceDim" to (cs.surfaceDim to cs.onSurface),
+            "surface" to (cs.surface to cs.onSurface),
             "surfaceBright" to (cs.surfaceBright to cs.onSurface),
             "surfaceContainerLowest" to (cs.surfaceContainerLowest to cs.onSurface),
             "surfaceContainerLow" to (cs.surfaceContainerLow to cs.onSurface),
@@ -287,7 +292,7 @@ fun SettingsTab() {
 @Composable
 fun AboutPage() {
     val rows = listOf(
-        "Version" to "0.1.3",
+        "Version" to "0.2.0",
         "Library" to "prismui (Compose)",
         "Ported from" to "prism_ui (Flutter)",
         "Layout after" to "miuix example",

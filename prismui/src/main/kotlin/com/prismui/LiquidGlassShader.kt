@@ -23,9 +23,9 @@ uniform float3 uLight;
 uniform float4 uGlow;
 uniform float2 uGlowSpread;
 uniform float3 uEdge;
+uniform float3 uGround;
 uniform float4 uRim;
 uniform float uOutlined;
-uniform float4 uProfile[16];
 uniform float4 uShineTurns[2];
 uniform float4 uShineLit[2];
 uniform float4 uShineEnds[3];
@@ -37,8 +37,6 @@ uniform float4 uPillCenters[3];
 uniform float4 uInner;
 
 const float3 kLuma = float3(0.2126, 0.7152, 0.0722);
-const float kTau = 6.28318530718;
-const float kTurns = 64.0;
 const float kGoldenAngle = 2.39996322973;
 const float kFrostReach = 2.07846096908;
 const float kLine = 0.67;
@@ -187,41 +185,6 @@ float cornerInset(float2 p, float2 halfSize) {
   return octantInset(float2(q.y, q.x - c), halfSize.y, across, centers.zw);
 }
 
-float2 addTurn(float u, float index, float radius, float2 sum) {
-  float x = u - index;
-  x -= kTurns * floor(x / kTurns + 0.5);
-  float d = abs(x);
-  if (d >= 2.0) {
-    return sum;
-  }
-  float2 weight = d < 1.0
-      ? float2((1.5 * d - 2.5) * d * d + 1.0, (4.5 * d - 5.0) * d)
-      : float2(((-0.5 * d + 2.5) * d - 4.0) * d + 2.0, (-1.5 * d + 5.0) * d - 4.0);
-  return sum + radius * float2(weight.x, weight.y * sign(x));
-}
-
-float3 outlineGeometry(float2 p) {
-  float len = max(length(p), 1e-3);
-  float turn = atan(p.y, p.x) / kTau;
-  float u = (turn - floor(turn)) * kTurns;
-  float2 sum = float2(0.0);
-  for (int i = 0; i < 16; i++) {
-    float4 radii = uProfile[i];
-    float index = float(i) * 4.0;
-    sum = addTurn(u, index, radii.x, sum);
-    sum = addTurn(u, index + 1.0, radii.y, sum);
-    sum = addTurn(u, index + 2.0, radii.z, sum);
-    sum = addTurn(u, index + 3.0, radii.w, sum);
-  }
-  float reach = max(sum.x, 1e-3);
-  float slope = sum.y * kTurns / kTau / reach;
-  float2 radial = p / len;
-  float2 gradient = radial - slope * float2(-radial.y, radial.x);
-  float stretch = length(gradient);
-  float2 normal = gradient / stretch;
-  return float3(max((reach - len) / stretch, 0.0), normal);
-}
-
 float pillInset(float2 q, float2 halfSize, float4 curve, float2 center) {
   float c = halfSize.x - halfSize.y;
   if (q.y + c < q.x) {
@@ -316,16 +279,11 @@ half4 main(float2 fragCoord) {
   if (!inner) {
     bool lit = uEdge.x > 0.0 || uRim.w > 0.0 || uLight.x > 0.0;
     float traced = max(lit ? kLine + uLight.y : 0.0, uShineLit[0].x > 0.0 ? uShineEnds[2].w : 0.0);
-    if (uOutlined > 1.5) {
+    if (uOutlined > 0.5) {
       float4 g = gooGeometry(point, traced);
       inset = g.x;
       normal = g.yz;
       edge = g.w;
-    } else if (uOutlined > 0.5) {
-      float3 o = outlineGeometry(centered);
-      inset = o.x;
-      normal = o.yz;
-      edge = inset;
     } else {
       float2 side = step(0.0, centered);
       float radius = min(mix(mix(uCorners.x, uCorners.y, side.x), mix(uCorners.w, uCorners.z, side.x), side.y), halfMinor);
@@ -354,7 +312,9 @@ half4 main(float2 fragCoord) {
         * (1.0 - smoothstep(kPartHold, kPartReach, inset));
     float4 red = sampleFrosted(point + shift + part, frost);
     float4 blue = sampleFrosted(point + shift - part, frost);
-    base = float4(red.r, base.g, blue.b, max(base.a, max(red.a, blue.a)));
+    float3 covers = float3(red.a, base.a, blue.a);
+    float widest = max(base.a, max(red.a, blue.a));
+    base = float4(float3(red.r, base.g, blue.b) + (widest - covers) * uGround, widest);
   }
   base = veiled(base);
   float alpha = base.a;
@@ -406,9 +366,11 @@ half4 main(float2 fragCoord) {
     }
   }
 
-  float2 toGlow = point - uGlow.xy;
-  float reachG = max(uGlowSpread.x * uGlowSpread.x, 1.0);
-  glass += uGlow.z * coverage * mix(exp(-dot(toGlow, toGlow) / reachG), 1.0, uGlowSpread.y);
+  if (uGlow.z > 0.0) {
+    float2 toGlow = point - uGlow.xy;
+    float reachG = max(uGlowSpread.x * uGlowSpread.x, 1.0);
+    glass += uGlow.z * coverage * mix(exp(-dot(toGlow, toGlow) / reachG), 1.0, uGlowSpread.y);
+  }
 
   if (!inner && uShineLit[0].x > 0.0 && edge < uShineEnds[2].w + uTexels.x) {
     float turn = atan(abs(centered.x), abs(centered.y));

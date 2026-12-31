@@ -3,6 +3,9 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+group = "com.prismui"
+version = "0.2.0"
+
 android {
     namespace = "com.prismui"
     compileSdk { version = release(37) { minorApiLevel = 2 } }

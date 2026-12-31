@@ -25,6 +25,7 @@ fun InputDialog(
     autovalidateMode: AutovalidateMode = AutovalidateMode.OnUserInteraction,
     obscureText: Boolean = false,
     maxLength: Int? = null,
+    /** Passing [KeyboardType.Uri] also turns off autocorrect; null shows the same keyboard with it left on. */
     keyboardType: KeyboardType? = null,
     selectAll: Boolean = false,
 ) {
@@ -37,6 +38,8 @@ fun InputDialog(
         if (!form.validate()) return
         nav?.pop(state.text.toString())
     }
+    // Not the type in effect: a name gets the URL keyboard too, by default.
+    val holdsUrl = keyboardType == KeyboardType.Uri
     val decoration = InputDecoration(suffixText = suffixText, hintText = hintText ?: labelText)
     AlertDialog(
         title = title,
@@ -58,7 +61,7 @@ fun InputDialog(
                     onFieldSubmitted = { update() }, decoration = decoration, validator = validator)
             } else {
                 TextFormField(state, autofocus = selectAll, maxLength = maxLength, keyboardType = keyboardType ?: KeyboardType.Uri,
-                    maxLines = null, minLines = 1, onFieldSubmitted = { update() }, decoration = decoration, validator = validator)
+                    autocorrect = !holdsUrl, maxLines = null, minLines = 1, onFieldSubmitted = { update() }, decoration = decoration, validator = validator)
             }
         }
     }

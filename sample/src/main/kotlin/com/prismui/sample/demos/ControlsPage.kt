@@ -50,15 +50,27 @@ fun ControlsPage() {
         Slider(stepped, { stepped = it }, min = 0f, max = 5f, divisions = 5)
         Slider(0.7f, null)
         SegmentedControl(listOf(0 to "Day", 1 to "Week", 2 to "Month"), segment, { segment = it })
-        SegmentedControl(listOf(0 to "All", 1 to "Unread", 2 to "Flagged"), segment, { segment = it }, size = TonalButtonSize.Section)
-        ConnectedButtonBar(listOf(0 to "List", 1 to "Grid", 2 to "Map"), bar, { bar = it })
+        val connectedBg = raisedSurfaceLevel.colorOf(cs)
+        val connectedLabels = listOf("List", "Grid", "Map")
+        ConnectedButtonGroup(stretch = true, weights = listOf(1f, 1f, 1f), fixedHeight = viewSwitcherHeight) {
+            connectedLabels.forEachIndexed { idx, label ->
+                ConnectedButton(
+                    selected = bar == idx,
+                    first = idx == 0,
+                    last = idx == connectedLabels.lastIndex,
+                    outer = viewSwitcherHeight / 2,
+                    inner = 10f,
+                    background = connectedBg,
+                    onTap = { bar = idx },
+                    semanticLabel = label,
+                ) { fg -> ExactAlign { Text(label, style = AppTextStyle.Subheadline.of(true).copy(color = fg)) } }
+            }
+        }
         Wrap(spacing = 8f, runSpacing = 8f) {
             Chip("Selected", selected = chip, onPressed = { chip = !chip })
-            Chip("Menu", opensMenu = true, onPressed = {})
             Chip("Delete me", onDeleted = {})
             Chip("Inert")
             TonalChip("Tonal", cs.primaryContainer, cs.onPrimaryContainer)
-            MetaChip("META")
         }
         LinearProgressIndicator(value = 0.35f)
         Divider()

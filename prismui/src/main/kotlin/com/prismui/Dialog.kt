@@ -376,7 +376,6 @@ fun AlertActions(actions: List<@Composable () -> Unit>, fill: Color? = null, des
                             textStyle = if (isDefault) bodyEmph else body,
                             minimumSize = Size(0f, ACTION_HEIGHT),
                             padding = EdgeInsets.symmetric(horizontal = 16f),
-                            visualDensity = VisualDensity.Standard,
                             tapTargetSize = TapTargetSize.ShrinkWrap,
                             pressLook = PressLook.None,
                             ringStandsOff = isDefault,

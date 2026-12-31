@@ -27,7 +27,7 @@ const val kTabScrollDuration = 300L
  * value is the page position, fractional while the view moves.
  */
 @Stable
-class TabController(initialIndex: Int = 0, val length: Int, val animationDurationMillis: Long = kTabScrollDuration) {
+class TabController(initialIndex: Int = 0, val length: Int) {
     init {
         require(length >= 0 && initialIndex >= 0 && (length == 0 || initialIndex < length))
     }
@@ -59,7 +59,7 @@ class TabController(initialIndex: Int = 0, val length: Int, val animationDuratio
     /** Jumps to [value]. */
     fun jumpTo(value: Int) = change(value, null, null)
 
-    fun animateTo(value: Int, durationMillis: Long = animationDurationMillis, curve: Curve = Curves.ease) =
+    fun animateTo(value: Int, durationMillis: Long = kTabScrollDuration, curve: Curve = Curves.ease) =
         change(value, durationMillis, curve)
 
     private fun change(value: Int, duration: Long?, curve: Curve?) {

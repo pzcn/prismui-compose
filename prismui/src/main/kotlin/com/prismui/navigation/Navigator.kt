@@ -82,6 +82,9 @@ abstract class Route<T> {
     /** Bumped when the route's position in the stack changes, for recomposition. */
     internal var revision by mutableIntStateOf(0)
 
+    /** True while a sheet covering this route is dragged or settling between detents. */
+    internal var coveredByMovingSheet by mutableStateOf(false)
+
     val willHandlePopInternally: Boolean get() = localHistory.isNotEmpty()
 
     /** Holds the push back until [ready] (ArrivalHold); a route that cannot wait ignores it. */
@@ -330,6 +333,7 @@ class PageRest internal constructor(private val navigatorRoot: Array<androidx.co
 
 val LocalPageRest = compositionLocalOf<PageRest?> { null }
 val LocalRoute = compositionLocalOf<Route<*>?> { null }
+val LocalCarryingRoutes = compositionLocalOf<List<Route<*>>> { emptyList() }
 
 /** The navigator above. */
 val navigator: NavigatorState
@@ -365,6 +369,7 @@ fun Navigator(state: NavigatorState, modifier: Modifier = Modifier, handlesBack:
                     CompositionLocalProvider(
                         LocalNavigator provides state,
                         LocalRoute provides route,
+                        LocalCarryingRoutes provides (LocalCarryingRoutes.current + route),
                         com.prismui.LocalGlassOrder provides com.prismui.LocalGlassOrder.current + i,
                     ) {
                         // Each route is a backdrop the panes of those above it read.
@@ -406,7 +411,9 @@ fun Navigator(state: NavigatorState, modifier: Modifier = Modifier, handlesBack:
                                 @Suppress("UNUSED_VARIABLE") val rev2 = route.revision
                                 val current = route.isActive && state.currentRoute === route
                                 androidx.compose.runtime.LaunchedEffect(remote, current) {
-                                    if (remote && current) runCatching { landing.requestFocus() }
+                                    if (remote && current) {
+                                        val unused = runCatching { landing.requestFocus() }
+                                    }
                                 }
                                 route.BuildTransitions {
                                     // The page's own root, inside its transitions: what lies in it rests where it lays out.

@@ -214,7 +214,7 @@ class AnchoredPopupRoute<T>(
     internal val platter: Boolean
         get() {
             if (animation.status == AnimationStatus.Reverse) return hasSource
-            return animation.status != AnimationStatus.Completed && !unfolded
+            return animation.value < 1.0 && !unfolded
         }
 
     // A controller reverses over the share it had run, so a popup closed while
@@ -857,9 +857,9 @@ fun PopupMenu(items: List<PopupMenuItem>, modifier: Modifier = Modifier, maxVisi
         st.path.add(
             MenuStep(
                 index,
-                if (placed) stack!!.localPositionOf(itemCoords!!, Offset.Zero).y / density else 0f,
-                if (placed) itemCoords!!.size.height / density else 0f,
-                if (placed) itemCoords!!.size.width / density + 2 * CARD_INSET else MENU_MIN_WIDTH,
+                if (placed) stack.localPositionOf(itemCoords, Offset.Zero).y / density else 0f,
+                if (placed) itemCoords.size.height / density else 0f,
+                if (placed) itemCoords.size.width / density + 2 * CARD_INSET else MENU_MIN_WIDTH,
             ),
         )
         st.unfold.value = 0.0

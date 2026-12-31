@@ -33,16 +33,6 @@ import com.prismui.icons.GlyphIcon
 import com.prismui.icons.Glyphs
 import kotlin.math.min
 
-/** A card row that leads to more: a label and a chevron. */
-@Composable
-fun MoreActionButton(label: String, modifier: Modifier = Modifier, onPressed: (() -> Unit)? = null, trailing: (@Composable () -> Unit)? = null) {
-    Box(modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
-        Card(radius = AppCorner.xl, onPressed = onPressed) {
-            ListRow(title = { Text(label) }, trailing = trailing ?: { GlyphIcon(Glyphs.chevronForward, size = 18f) })
-        }
-    }
-}
-
 // iOS 27 on iPad marks the button of a group under a pointer with a capsule
 // 4 pt inside the group, sliding to the next on a spring and fading in place.
 private const val MARK_ALPHA = 0.08f
@@ -201,6 +191,8 @@ fun TonalButton(
 private val LocalGlassButtons = compositionLocalOf { false }
 
 object TonalButtonThemeDefaults {
+    const val filledHorizontalPadding = 14f
+
     /** Whether a button here stands on glass of its own. */
     val glass: Boolean @Composable get() = LocalGlassButtons.current
 }
@@ -222,20 +214,21 @@ fun TonalButtonTheme(
     val fill = if (grouped || paned || goo) Colors.Transparent else raisedSurfaceLevel.colorOf(cs)
     val foreground = cs.onSurface
     val disabledForeground = foreground.copy(alpha = 0.38f)
-    fun paneOf(tinted: (Set<WidgetState>) -> Boolean): ButtonLayerBuilder? {
+    fun paneOf(tinted: (Set<WidgetState>) -> Boolean): ButtonBackground? {
         if (!paned) return null
-        val regularGlass = LiquidGlassStyle.regular(cs)
-        val tintedGlass = LiquidGlassStyle.tinted(cs, cs.primary)
-        return liquidGlassButtonBackground { states -> if (tinted(states)) tintedGlass else regularGlass }
+        return liquidGlassButtonBackground(cs) { states -> if (tinted(states)) cs.primary else null }
     }
-    val iconPane: ButtonLayerBuilder? = if (goo) gooButtonBackground else paneOf { WidgetState.Selected in it }
+    val iconPane: ButtonBackground? = if (goo) ButtonBackground(gooButtonBackground) else paneOf { WidgetState.Selected in it }
     val filledPane = paneOf { WidgetState.Disabled !in it }
-    fun feedback(pane: ButtonLayerBuilder?): ButtonLayerBuilder = { states, child ->
-        val content: @Composable () -> Unit = if (pane == null) child else ({ pane(states, child) })
-        val mark = LocalHoverMark.current
-        if (mark == null) ElasticHover { content() }
-        else HoverSlot(mark, WidgetState.Disabled !in states) { content() }
-    }
+    fun feedback(pane: ButtonBackground?): ButtonBackground = ButtonBackground(
+        builder = { states, child ->
+            val content: @Composable () -> Unit = if (pane == null) child else ({ pane.builder(states, child) })
+            val mark = LocalHoverMark.current
+            if (mark == null) ElasticHover { content() }
+            else HoverSlot(mark, WidgetState.Disabled !in states) { content() }
+        },
+        fill = pane?.fill,
+    )
     val filledFill: Color? = if (grouped) fill else if (filledPane == null) null else Colors.Transparent
     val theme = LocalButtonTheme.current.copy(
         icon = ButtonStyle.from(
@@ -247,9 +240,8 @@ fun TonalButtonTheme(
             minimumSize = Size(size.button, size.button),
             padding = EdgeInsets.Zero,
             iconSize = size.icon,
-            visualDensity = VisualDensity.Standard,
             tapTargetSize = TapTargetSize.ShrinkWrap,
-            backgroundBuilder = feedback(iconPane),
+            backgroundLayer = feedback(iconPane),
             pressLook = PressLook.None,
             ringStandsOff = paned,
         ),
@@ -259,10 +251,9 @@ fun TonalButtonTheme(
             foregroundColor = if (grouped) foreground else if (paned) cs.onPrimary else null,
             disabledForegroundColor = if (grouped) disabledForeground else null,
             minimumSize = Size(size.button, size.button),
-            padding = EdgeInsets.symmetric(horizontal = 14f),
-            visualDensity = VisualDensity.Standard,
+            padding = EdgeInsets.symmetric(horizontal = TonalButtonThemeDefaults.filledHorizontalPadding),
             tapTargetSize = TapTargetSize.ShrinkWrap,
-            backgroundBuilder = feedback(filledPane),
+            backgroundLayer = feedback(filledPane),
             pressLook = PressLook.None,
             ringStandsOff = !grouped,
         ),

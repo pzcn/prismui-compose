@@ -65,9 +65,10 @@ nav.showSnapSheet<Unit>(Theme.colorScheme.modalScrim, detents = listOf(0.9)) { s
 
 `fitsContent = true` sizes the sheet to its content instead.
 
-`showSheet(colorScheme, isMobile)` opens a bottom sheet on a phone and a side
-sheet on a wide window. `PagedSheet` and `rememberShowInSheet` push further
-pages inside one sheet, and the sheet resizes to each page.
+`showSheet(colorScheme, isMobile, sideMaxWidth = …)` opens a bottom sheet on a phone and a side
+sheet on a wide window. `PagedSheet`, `NestedPagedSheet`, `rememberPushNestedPage`,
+`rememberShowNestedSheet`, `rememberShowNestedExtend` and `rememberPushOverSheet`
+support multi-page flows inside and over sheets.
 
 ## Dialogs
 

@@ -19,7 +19,6 @@ import com.prismui.PrismApp
 import com.prismui.ThemeData
 import com.prismui.UiLocalizations
 import com.prismui.ViewScope
-import com.prismui.elevated
 import java.io.File
 
 class MainActivity : ComponentActivity() {
@@ -78,7 +77,6 @@ fun SampleApp(settings: SampleSettings) {
         return ThemeData(
             colorScheme = scheme,
             fontFamily = font,
-            elevatedColorScheme = if (brightness == Brightness.Dark) scheme.elevated else null,
         )
     }
     CompositionLocalProvider(LocalSettings provides settings, LocalSystemSeed provides systemSeed) {

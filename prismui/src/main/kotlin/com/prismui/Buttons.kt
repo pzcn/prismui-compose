@@ -29,6 +29,14 @@ typealias StateProperty<T> = (Set<WidgetState>) -> T?
 /** Builds what stands behind a button's padded content and fills the button. */
 typealias ButtonLayerBuilder = @Composable (states: Set<WidgetState>, content: @Composable () -> Unit) -> Unit
 
+/** The layer behind a button's padded content, with the fill it paints. */
+@Immutable
+class ButtonBackground(
+    val builder: ButtonLayerBuilder,
+    /** What [builder] fills the button with, resolving to null for clear glass. Unset, the fill is [ButtonStyle.backgroundColor]. */
+    val fill: StateProperty<Color>? = null,
+)
+
 /** How a button looks: own style, then [ButtonTheme], then the defaults. */
 @Immutable
 data class ButtonStyle(
@@ -44,9 +52,8 @@ data class ButtonStyle(
     val fixedSize: Size? = null,
     val maximumSize: Size? = null,
     val iconSize: Float? = null,
-    val visualDensity: VisualDensity? = null,
     val tapTargetSize: TapTargetSize? = null,
-    val backgroundBuilder: ButtonLayerBuilder? = null,
+    val backgroundLayer: ButtonBackground? = null,
     val pressLook: PressLook? = null,
     val ringStandsOff: Boolean? = null,
 ) {
@@ -64,9 +71,8 @@ data class ButtonStyle(
             fixedSize ?: other.fixedSize,
             maximumSize ?: other.maximumSize,
             iconSize ?: other.iconSize,
-            visualDensity ?: other.visualDensity,
             tapTargetSize ?: other.tapTargetSize,
-            backgroundBuilder ?: other.backgroundBuilder,
+            backgroundLayer ?: other.backgroundLayer,
             pressLook ?: other.pressLook,
             ringStandsOff ?: other.ringStandsOff,
         )
@@ -86,9 +92,8 @@ data class ButtonStyle(
             fixedSize: Size? = null,
             maximumSize: Size? = null,
             iconSize: Float? = null,
-            visualDensity: VisualDensity? = null,
             tapTargetSize: TapTargetSize? = null,
-            backgroundBuilder: ButtonLayerBuilder? = null,
+            backgroundLayer: ButtonBackground? = null,
             pressLook: PressLook? = null,
             ringStandsOff: Boolean? = null,
         ) = ButtonStyle(
@@ -101,9 +106,8 @@ data class ButtonStyle(
             fixedSize = fixedSize,
             maximumSize = maximumSize,
             iconSize = iconSize,
-            visualDensity = visualDensity,
             tapTargetSize = tapTargetSize,
-            backgroundBuilder = backgroundBuilder,
+            backgroundLayer = backgroundLayer,
             pressLook = pressLook,
             ringStandsOff = ringStandsOff,
         )
@@ -145,15 +149,6 @@ fun MergeButtonTheme(data: ButtonThemeData, content: @Composable () -> Unit) =
 
 /** Rounds alpha as Color.withOpacity does. */
 internal fun faded(color: Color, opacity: Float): Color = color.copy(alpha = (255 * opacity).roundToInt() / 255f)
-
-fun VisualDensity.effectiveConstraints(c: BoxConstraints): BoxConstraints {
-    fun clampMin(v: Float, max: Float) = max(0f, kotlin.math.min(v, max))
-    val adj = baseSizeAdjustment
-    return c.copy(
-        minWidth = clampMin(c.minWidth + adj.x, c.maxWidth),
-        minHeight = clampMin(c.minHeight + adj.y, c.maxHeight),
-    )
-}
 
 object IconButtonDefaults {
     const val minimumSize = 40f
@@ -198,7 +193,6 @@ private fun iconDefaults(theme: ThemeData, filled: Boolean): ButtonStyle {
         minimumSize = Size(IconButtonDefaults.minimumSize, IconButtonDefaults.minimumSize),
         maximumSize = Size(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY),
         iconSize = 24f,
-        visualDensity = VisualDensity.Standard,
         tapTargetSize = theme.tapTargetSize,
         pressLook = PressLook.Tint,
         ringStandsOff = false,
@@ -335,7 +329,6 @@ private fun LabelButton(
         minimumSize = Size(64f, 40f),
         maximumSize = Size(Float.POSITIVE_INFINITY, Float.POSITIVE_INFINITY),
         iconSize = 18f,
-        visualDensity = theme.visualDensity,
         tapTargetSize = theme.tapTargetSize,
         pressLook = PressLook.Tint,
         ringStandsOff = colors.ringStandsOff,
@@ -416,20 +409,15 @@ private fun StyledButton(
         ?: defaults.overlayColor?.invoke(hoveredStates)
     val stylesHover = hoverOverlay != null && hoverOverlay.alpha > 0f
 
-    val density = resolve { it?.visualDensity }!!
-    val adj = density.baseSizeAdjustment
-    val dx = max(0f, adj.x)
-    val pad = resolve { it?.padding }!!.let {
-        EdgeInsets(max(0f, it.left + dx), max(0f, it.top + adj.y), max(0f, it.right + dx), max(0f, it.bottom + adj.y))
-    }
+    val pad = resolve { it?.padding }!!
     val tapTarget = when (resolve { it?.tapTargetSize }!!) {
-        TapTargetSize.Padded -> Size(kMinInteractiveDimension + adj.x, kMinInteractiveDimension + adj.y)
+        TapTargetSize.Padded -> Size(kMinInteractiveDimension, kMinInteractiveDimension)
         TapTargetSize.ShrinkWrap -> Size.Zero
     }
     val minimum = run {
         val min = resolve { it?.minimumSize }!!
         val maxS = resolve { it?.maximumSize }!!
-        var c = density.effectiveConstraints(BoxConstraints(min.width, maxS.width, min.height, maxS.height))
+        var c = BoxConstraints(min.width, maxS.width, min.height, maxS.height)
         val fixed = resolve { it?.fixedSize }
         if (fixed != null) {
             val sz = c.constrain(fixed)
@@ -439,17 +427,20 @@ private fun StyledButton(
         c
     }
     val background = resolveFor { it?.backgroundColor }
+    val layer = resolve { it?.backgroundLayer }
+    val cs = Theme.colorScheme
+    // Not [fill], which an overlay shifts off primary.
+    val filled = layer?.fill?.invoke(s) ?: background
     val overlay = resolveFor { it?.overlayColor }
     val fill = if (overlay == null || overlay.alpha == 0f) background ?: Colors.Transparent
     else alphaBlend(overlay, background ?: Colors.Transparent)
-    val backgroundBuilder = resolve { it?.backgroundBuilder }
 
     var inner: @Composable () -> Unit = {
         Padded(pad) { ExactAlign { content() } }
     }
-    if (backgroundBuilder != null) {
+    if (layer != null) {
         val padded = inner
-        inner = { backgroundBuilder(s, padded) }
+        inner = { layer.builder(s, padded) }
     }
     if (tooltip != null) {
         val c = inner
@@ -461,6 +452,7 @@ private fun StyledButton(
         modifier = modifier,
         look = resolve { it?.pressLook }!!,
         side = resolveFor { it?.side } ?: BorderSide.None,
+        ringColor = focusRingSide(cs, fill = filled).color,
         ringStandsOff = resolve { it?.ringStandsOff }!!,
         foreground = resolveFor { it?.foregroundColor },
         iconSize = resolve { it?.iconSize },
@@ -473,7 +465,7 @@ private fun StyledButton(
         reportsHover = true,
         showsHover = !stylesHover,
         childFills = true,
-        clipsChild = backgroundBuilder != null,
+        clipsChild = layer != null,
         content = inner,
     )
 }

@@ -73,7 +73,6 @@ val ColorScheme.elevated: ColorScheme
         fun raise(c: Color) = c.shiftTone(lift)
         return copy(
             surface = surfaceContainer,
-            surfaceDim = raise(surfaceDim),
             surfaceBright = raise(surfaceBright),
             surfaceContainerLowest = raise(surfaceContainerLowest),
             surfaceContainerLow = raise(surfaceContainerLow),
@@ -84,9 +83,6 @@ val ColorScheme.elevated: ColorScheme
             ),
         )
     }
-
-val ThemeData.elevated: ThemeData
-    get() = elevatedColorScheme?.let { copy(colorScheme = it) } ?: this
 
 private val LocalElevatedSurface = compositionLocalOf { false }
 
@@ -105,15 +101,15 @@ fun ElevatedSurfaceTheme(content: @Composable () -> Unit) {
 private const val FOCUS_RING_WIDTH = 2f
 private const val FOCUS_RING_GAP = 1f
 
-fun focusRingSide(cs: ColorScheme, standsOff: Boolean = false) = BorderSide(
-    color = cs.primary,
+fun focusRingSide(cs: ColorScheme, fill: Color? = null, standsOff: Boolean = false) = BorderSide(
+    color = if (fill == cs.primary) cs.onSurface else cs.primary,
     width = FOCUS_RING_WIDTH,
     strokeAlign = if (standsOff) 1 + 2 * FOCUS_RING_GAP / FOCUS_RING_WIDTH else BorderSide.STROKE_ALIGN_INSIDE,
 )
 
 /** [focusRingSide] on [shape] while focus is within. */
 @Composable
-fun Modifier.focusRing(shape: ShapeBorder, standsOff: Boolean = false): Modifier {
+fun Modifier.focusRing(shape: ShapeBorder, standsOff: Boolean = false, fill: Color? = null): Modifier {
     val cs = Theme.colorScheme
     var focused by remember { mutableStateOf(false) }
     return this
@@ -121,7 +117,7 @@ fun Modifier.focusRing(shape: ShapeBorder, standsOff: Boolean = false): Modifier
         .drawWithContent {
             drawContent()
             if (focused) {
-                shape.copyWith(side = focusRingSide(cs, standsOff)).paint(this, Rect(Offset.Zero, size))
+                shape.copyWith(side = focusRingSide(cs, fill = fill, standsOff = standsOff)).paint(this, Rect(Offset.Zero, size))
             }
         }
 }

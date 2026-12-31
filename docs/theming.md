@@ -7,10 +7,8 @@ by `themeMode`. When the theme changes, the whole app cross-fades to it.
 
 ```kotlin
 ThemeData(
-    colorScheme = scheme,             // the colour roles
+    colorScheme = scheme,             // the colour roles (also derives elevated scheme)
     fontFamily = null,                // null is the platform's own
-    elevatedColorScheme = null,       // see "Dark mode" below
-    platform = TargetPlatform.Android,
 )
 ```
 
@@ -46,13 +44,13 @@ To follow the system accent on Android 12+, seed from
 
 - `scheme.toPureBlack(true)` turns a dark scheme's page background to black,
   for OLED screens.
-- `scheme.elevated` is the scheme raised surfaces use in dark mode. Pass it as
-  `elevatedColorScheme` so cards and sheets read lighter than the page, as on
-  iOS:
+- `ThemeData(colorScheme = darkScheme)` derives `theme.elevated` from
+  `darkScheme.elevated` automatically, so cards and sheets read lighter than the
+  page in dark mode, as on iOS:
 
 ```kotlin
 val darkScheme = seededColorScheme(seed, Brightness.Dark).toPureBlack(pureBlack)
-val darkTheme = ThemeData(colorScheme = darkScheme, elevatedColorScheme = darkScheme.elevated)
+val darkTheme = ThemeData(colorScheme = darkScheme)
 ```
 
 ## Surfaces

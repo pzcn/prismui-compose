@@ -57,7 +57,7 @@ fun Checkbox(value: Boolean?, onChanged: ((Boolean?) -> Unit)?, modifier: Modifi
     ) {
         PressRegion(
             modifier = Modifier.size((CheckboxDefaults.PRESS_RADIUS * 2).dp),
-            onTap = if (enabled) ({ onChanged!!(value != true) }) else null,
+            onTap = if (onChanged != null) ({ onChanged(value != true) }) else null,
             shape = AppShape.circle,
             excludeFromSemantics = false,
         ) {
@@ -92,9 +92,16 @@ fun Checkbox(value: Boolean?, onChanged: ((Boolean?) -> Unit)?, modifier: Modifi
 
 object SelectionCheckDefaults { const val size = 24f }
 
+/** Off, [visible] = false stands as an empty box, so rows leading with it line up. */
 @Composable
-fun SelectionCheck(modifier: Modifier = Modifier) =
+fun SelectionCheck(modifier: Modifier = Modifier, visible: Boolean = true) {
+    ReportListLeadingFit(ListLeadingFit.ink(listLeadingGlyphInkInset * SelectionCheckDefaults.size / Glyph.SIZE))
+    if (!visible) {
+        Box(modifier.size(SelectionCheckDefaults.size.dp).exactSizeDp(SelectionCheckDefaults.size, SelectionCheckDefaults.size))
+        return
+    }
     GlyphIcon(Glyphs.check, modifier, fill = 1f, size = SelectionCheckDefaults.size, color = Theme.colorScheme.primary)
+}
 
 @Composable
 fun SelectionBadge(modifier: Modifier = Modifier, size: Float = 22f, glyph: Glyph = Glyphs.check, tonal: Boolean = false) {

@@ -170,8 +170,7 @@ fun <T> OpenContainer(
         }
         val result = nav.push(route)
         nav.scope.launch {
-            @Suppress("UNCHECKED_CAST")
-            val v = result.await() as T?
+            val v = result.await()
             onClosed?.invoke(v)
         }
     }
@@ -360,8 +359,9 @@ internal class OpenContainerRoute<T>(
     override fun didPop(result: T?): Boolean {
         // The tile may have moved with its page since the push.
         unrecededTile(tile)?.let { tile.rect = it }
+        val dragged = isDragBackActive
         val popped = super.didPop(result)
-        if (isDragBackActive) dismissFromDrag()
+        if (dragged) dismissFromDrag()
         return popped
     }
 

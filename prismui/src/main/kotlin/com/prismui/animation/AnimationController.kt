@@ -66,7 +66,7 @@ class CurvedAnimation(
             else if (curveDirection == null) curveDirection = s
             val useReverse = reverseCurve != null &&
                 (curveDirection ?: s) == AnimationStatus.Reverse
-            val active = if (useReverse) reverseCurve!! else curve
+            val active = if (useReverse) reverseCurve else curve
             if (t == 0.0 || t == 1.0) return t
             return active.transform(t)
         }

@@ -19,13 +19,14 @@ usage reference.
 
 | Component | Notes |
 | --- | --- |
-| `ListGroup`, `ListSection`, `ListHeader`, `ListFooter` | Grouped, rounded lists. |
-| `DecorationListItem`, `ListRow` | Rows with leading, title, subtitle and trailing slots, and a selected state. |
+| `ListGroup`, `ListSection`, `ListHeader`, `HeaderWithActions`, `ListFooter`, `SectionsView`, `SectionColumn` | Grouped, rounded lists and section layouts. |
+| `DecorationListItem`, `ListRow`, `ListLeadingStyle`, `GlyphBadge` | Rows with leading ink alignment, themed badges, title, subtitle and trailing slots, and a selected state. |
 | `PrismListView`, `PrismLazyColumn` | Lazy lists for long content. |
+| `RefreshScrollView` | Pull-to-refresh container holding open under the bar until the task completes. |
 | `PrismReorderableListView`, `ReorderableColumn` | Drag-to-reorder lists. |
 | `SortModeScope`, `SortableItem`, `SortHandle` | An edit mode with handles. |
 | `CollapsibleSection`, `CollapsibleGroups`, `sliverCollapsibleGroups` | Sections that fold open and shut. |
-| `KeyedAnimatedList`, `AnimatedEntries` | Rows that animate in and out as the data changes. |
+| `AnimatedEntries`, `AnimatedSection` | Rows that animate in and out as the data changes. |
 | `TableCells`, `TableColumnResizer` | Tables with resizable columns. |
 | `Scrollbar`, `FloatingScrollbar` | Scrollbars. |
 
@@ -36,13 +37,13 @@ usage reference.
 | `FilledButton`, `TextButton`, `OutlinedButton` | Label buttons. |
 | `IconButton`, `FilledIconButton` | Icon buttons. |
 | `TonalButton`, `TonalButtonGroup`, `TonalButtonTheme` | Tinted round buttons, as in bars and section headers. |
-| `ConnectedButtonGroup`, `ConnectedButtonBar` | Buttons joined into one control. |
+| `ConnectedButtonGroup`, `ConnectedButton` | Buttons joined into one control. |
 | `ElasticPress`, `ElasticButton` | The stretchy press iOS buttons have. |
 | `Switch`, `Checkbox` | Toggles. |
 | `SelectionCheck`, `SelectionBadge` | Selection marks. |
 | `Slider` | Steps optionally, with a value label. Pass a custom `SliderShape` to change how it draws. |
-| `SegmentedControl` | A row of segments with a sliding thumb. |
-| `Chip`, `TonalChip`, `MetaChip` | Chips. |
+| `SegmentedControl` | iOS 27 segmented control with spring-lifted clear glass lens and drag selection. |
+| `Chip`, `TonalChip` | Chips. |
 | `TextField`, `TextFormField`, `SecretTextFormField`, `Form` | Text input with validation. `FilledInputTheme` gives the filled pill look. |
 | `SearchField` | A search box. |
 
@@ -54,7 +55,7 @@ usage reference.
 | `GlyphIcon`, `AnimatedGlyph`, `Glyphs` | Vector glyph icons. |
 | `Card`, `InfoHeader` | Cards and section headers with a glyph and actions. |
 | `Surface`, `PressSurface` | Surfaces at a `SurfaceLevel`, optionally pressable. |
-| `ProportionBar`, `LineChart` | Charts. |
+| `ProportionBar`, `LineChart`, `LineChartMonotone` | Charts. |
 | `LinearProgressIndicator`, `ActivityIndicator`, `LoadingBar` | Progress. |
 | `SkeletonPill`, `SkeletonText` | Loading placeholders. |
 | `NullStatus`, `EmptyIllustration`, `NullStatusSwitcher` | Empty and error states, with an animated illustration. |
@@ -79,7 +80,7 @@ usage reference.
 | `ContextMenuRegion` | A long-press menu. |
 | `AlertDialog`, `InputDialog`, `showFloatingDialog` | Alerts. `destructive = true` marks a destructive action. |
 | `showSnapSheet`, `showSheet`, `showModalSideSheet`, `showFormSheet` | Sheets. See [navigation](navigation.md). |
-| `PagedSheet`, `NestedPagedSheet`, `rememberShowInSheet` | Sheets that push pages inside themselves. |
+| `PagedSheet`, `NestedPagedSheet`, `rememberPushNestedPage`, `rememberShowNestedSheet`, `rememberShowNestedExtend` | Sheets that push pages inside themselves. |
 | `OpenContainer` | A tile that opens into a page, pushed or zoomed. |
 | `LocalBannerHost` | `.show(text, BannerLevel.Success)` drops a banner from the top. |
 

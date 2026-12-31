@@ -93,7 +93,7 @@ fun NavigationSidebar(
     val progress = animateTween(if (expanded) 1.0 else 0.0, EXPAND_DURATION, Easings.standard).value.toFloat()
     val scope = rememberCoroutineScope()
     val overlayState = com.prismui.navigation.LocalOverlay.current
-    val overlayExpansion = remember { AnimationController(scope, 0.0, EXPAND_DURATION.toLong()) }
+    val overlayExpansion = remember { AnimationController(scope, 0.0, EXPAND_DURATION) }
     val overlayProgress = remember { com.prismui.animation.CurvedAnimation(overlayExpansion, Easings.standard) }
     var anchor by remember { mutableStateOf<Rect?>(null) }
     val entry = remember { arrayOfNulls<com.prismui.navigation.OverlayEntry>(1) }
